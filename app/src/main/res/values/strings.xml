@@ -1,0 +1,273 @@
+<resources>
+    <string name="app_name">Session Switcher</string>
+
+    <!-- Navigasi Dockbar -->
+    <string name="nav_sessions">Sesi</string>
+    <string name="nav_accounts">Akun</string>
+    <string name="nav_info">Status</string>
+
+    <!-- Umum -->
+    <string name="action_add">Tambah</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_edit">Ubah</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_open">Buka</string>
+    <string name="action_confirm">Konfirmasi</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_forward">Maju</string>
+    <string name="action_reload">Muat ulang</string>
+    <string name="action_home">Beranda aplikasi</string>
+    <string name="action_logout">Keluar akun</string>
+
+    <!-- Peringatan Multi-Profile -->
+    <string name="warning_multi_profile_title">Multi-Profil WebView Tidak Didukung</string>
+    <string name="warning_multi_profile_body">Versi Android System WebView di perangkat ini belum mendukung fitur MULTI_PROFILE. Demi keamanan privasi, Session Switcher tidak akan membuka beberapa akun dengan cookie yang tercampur. Perbarui Android System WebView di Play Store lalu buka ulang aplikasi.</string>
+    <string name="warning_multi_profile_badge">Isolasi tidak aktif</string>
+
+    <!-- Layar Sesi -->
+    <string name="sessions_empty_title">Belum ada akun terbuka</string>
+    <string name="sessions_empty_body">Tambahkan akun pribadi pada aplikasi web seperti Muse atau Claude. Setiap akun berjalan di profil WebView terpisah.</string>
+    <string name="sessions_add_account">Tambah Akun</string>
+    <string name="sessions_manage_apps">Kelola Aplikasi</string>
+    <string name="sessions_open_limit_info">%1$d / 4 tab aktif</string>
+    <string name="sessions_isolated_badge">Profil terpisah</string>
+    <string name="sessions_loading">Memuat halaman…</string>
+    <string name="sessions_error_title">Halaman gagal dimuat</string>
+    <string name="sessions_error_ssl">Koneksi HTTPS tidak aman diblokir demi keamanan akun.</string>
+    <string name="sessions_error_renderer">Proses WebView berhenti. Ketuk Muat ulang untuk membuka kembali.</string>
+    <string name="sessions_retry">Coba Lagi</string>
+    <string name="sessions_logout_short">Keluar</string>
+
+    <!-- Tab -->
+    <string name="tab_add_account">Tambah akun baru</string>
+    <string name="tab_active_indicator">Tab aktif</string>
+
+    <!-- Layar Kelola Aplikasi & Akun -->
+    <string name="manage_title">Aplikasi &amp; Akun</string>
+    <string name="manage_subtitle">Atur web app dan akun pribadi dengan profil WebView terisolasi</string>
+    <string name="manage_add_app">Tambah Aplikasi</string>
+    <string name="manage_add_account">Tambah Akun</string>
+    <string name="manage_no_apps_title">Belum ada aplikasi web</string>
+    <string name="manage_no_apps_body">Tambahkan aplikasi web seperti Muse atau Claude untuk mulai membuat akun terpisah.</string>
+    <string name="manage_no_accounts_hint">Belum ada akun. Ketuk Tambah Akun untuk mulai login.</string>
+    <string name="manage_account_count_format">%1$d akun</string>
+    <string name="manage_account_active_now">Aktif di memori</string>
+    <string name="manage_account_saved">Profil tersimpan</string>
+    <string name="manage_profile_prefix">Profil: %1$s</string>
+
+    <!-- Dialog Aplikasi -->
+    <string name="dialog_app_add_title">Tambah Aplikasi Web</string>
+    <string name="dialog_app_edit_title">Ubah Aplikasi Web</string>
+    <string name="dialog_app_name_label">Nama aplikasi</string>
+    <string name="dialog_app_name_placeholder">Contoh: Muse, Claude</string>
+    <string name="dialog_app_url_label">URL beranda (HTTPS)</string>
+    <string name="dialog_app_url_placeholder">https://muse.ai</string>
+    <string name="error_app_name_empty">Nama aplikasi wajib diisi.</string>
+    <string name="error_app_url_invalid">Masukkan URL HTTPS yang valid (contoh: https://muse.ai).</string>
+
+    <!-- Dialog Akun -->
+    <string name="dialog_account_add_title">Tambah Akun</string>
+    <string name="dialog_account_edit_title">Ubah Akun</string>
+    <string name="dialog_account_app_label">Pilih aplikasi web</string>
+    <string name="dialog_account_name_label">Nama akun</string>
+    <string name="dialog_account_name_placeholder">Contoh: Akun Pribadi, Akun Utama</string>
+    <string name="dialog_account_privacy_note">Session Switcher tidak pernah menyimpan kata sandi. Anda login langsung di halaman web pada profil WebView terpisah.</string>
+    <string name="error_account_name_empty">Nama akun wajib diisi.</string>
+    <string name="error_account_app_required">Pilih aplikasi web terlebih dahulu.</string>
+
+    <!-- Dialog Konfirmasi Hapus & Logout -->
+    <string name="confirm_logout_title">Keluar &amp; Hapus Data Profil?</string>
+    <string name="confirm_logout_body">Seluruh cookie, cache, dan sesi login untuk akun “%1$s” akan dihapus dari perangkat. Anda perlu login ulang nanti.</string>
+    <string name="confirm_logout_action">Hapus Data Login</string>
+
+    <string name="confirm_delete_account_title">Hapus Akun Ini?</string>
+    <string name="confirm_delete_account_body">Akun “%1$s” beserta profil WebView, cookie, dan data loginnya akan dihapus permanen.</string>
+    <string name="confirm_delete_account_action">Hapus Akun</string>
+
+    <string name="confirm_delete_app_title">Hapus Aplikasi Web?</string>
+    <string name="confirm_delete_app_body">Aplikasi “%1$s” dan %2$d akun di dalamnya beserta seluruh data profil WebView akan dihapus permanen.</string>
+    <string name="confirm_delete_app_action">Hapus Semua</string>
+
+    <!-- Layar Status & Info -->
+    <string name="status_title">Status Isolasi</string>
+    <string name="status_subtitle">Pemeriksaan keamanan profil WebView dan aturan aplikasi</string>
+    <string name="status_engine_label">Mesin WebView</string>
+    <string name="status_engine_unknown">Tidak terdeteksi</string>
+    <string name="status_multiprofile_label">Dukungan MULTI_PROFILE</string>
+    <string name="status_supported">Didukung</string>
+    <string name="status_unsupported">Tidak didukung</string>
+    <string name="status_active_tabs_label">WebView aktif saat ini</string>
+    <string name="status_active_tabs_value">%1$d dari maksimal 4</string>
+    <string name="status_total_accounts_label">Total akun terdaftar</string>
+    <string name="status_total_apps_label">Total aplikasi web</string>
+    <string name="status_rules_title">Prinsip Keamanan</string>
+    <string name="status_rule_1_title">Isolasi Profil Penuh</string>
+    <string name="status_rule_1_body">Setiap akun terhubung ke profil ProfileStore sendiri sebelum URL dimuat.</string>
+    <string name="status_rule_2_title">Tanpa Kata Sandi &amp; Tanpa Ganti Otomatis</string>
+    <string name="status_rule_2_body">Tidak ada password yang disimpan dan tidak ada perpindahan akun otomatis.</string>
+    <string name="status_rule_3_title">Tanpa Cookie Tercampur</string>
+    <string name="status_rule_3_body">Jika MULTI_PROFILE tidak didukung, pembukaan sesi ditahan demi privasi.</string>
+    <string name="status_roadmap_title">Cakupan Tahap 1</string>
+    <string name="status_roadmap_body">Profil terpisah, kelola aplikasi &amp; akun, login manual, serta pindah tab tanpa memuat ulang (maksimal 4 aktif).</string>
+
+    <!-- Pesan Snackbar -->
+    <string name="msg_app_added">Aplikasi “%1$s” ditambahkan.</string>
+    <string name="msg_app_updated">Aplikasi “%1$s” diperbarui.</string>
+    <string name="msg_app_deleted">Aplikasi “%1$s” beserta profil akunnya dihapus.</string>
+    <string name="msg_account_added">Akun “%1$s” siap digunakan di profil terpisah.</string>
+    <string name="msg_account_updated">Akun “%1$s” diperbarui.</string>
+    <string name="msg_account_deleted">Akun “%1$s” dan data profilnya dihapus.</string>
+    <string name="msg_account_logged_out">Data login “%1$s” berhasil dihapus.</string>
+    <string name="msg_account_evicted">Tab paling lama diistirahatkan (batas 4 aktif). Login tetap tersimpan.</string>
+    <string name="msg_profile_cleanup_partial">Data cookie &amp; cache dibersihkan; profil akan dihapus saat restart jika masih dipakai sistem.</string>
+
+    <!-- Tahap 2: Label & Warna Akun -->
+    <string name="dialog_account_label_title">Label akun (opsional)</string>
+    <string name="dialog_account_label_placeholder">Contoh: Kuliah, Proyek, Pribadi</string>
+    <string name="dialog_account_color_title">Warna penanda akun</string>
+    <string name="label_preset_kuliah">Kuliah</string>
+    <string name="label_preset_proyek">Proyek</string>
+    <string name="label_preset_pribadi">Pribadi</string>
+    <string name="label_preset_kerja">Kerja</string>
+    <string name="color_name_blue">Biru</string>
+    <string name="color_name_mint">Mint</string>
+    <string name="color_name_amber">Amber</string>
+    <string name="color_name_lavender">Lavender</string>
+    <string name="color_name_coral">Koral</string>
+    <string name="color_name_cyan">Sian</string>
+
+    <!-- Tahap 2: Tempel Link Login -->
+    <string name="login_link_action">Link login</string>
+    <string name="login_link_placeholder">Tempel link login HTTPS…</string>
+    <string name="login_link_paste">Tempel</string>
+    <string name="login_link_open">Buka</string>
+    <string name="login_link_error_invalid">Masukkan link login HTTPS yang valid.</string>
+    <string name="login_link_clipboard_empty">Papan klip kosong atau bukan teks.</string>
+    <string name="msg_login_link_opened">Membuka link login di profil “%1$s”.</string>
+
+    <!-- Tahap 2: Upload & Download -->
+    <string name="upload_chooser_title">Pilih file untuk diunggah</string>
+    <string name="msg_upload_failed">Tidak dapat membuka pemilih file di perangkat ini.</string>
+    <string name="msg_download_started">Mengunduh “%1$s” ke folder Download.</string>
+    <string name="msg_download_unsupported">Jenis unduhan ini belum didukung (hanya tautan HTTPS).</string>
+    <string name="msg_download_failed">Gagal memulai unduhan “%1$s”.</string>
+
+    <!-- Tahap 2: Kunci Aplikasi (BiometricPrompt + PIN perangkat) -->
+    <string name="lock_section_title">Kunci Aplikasi</string>
+    <string name="lock_toggle_title">Kunci dengan biometrik / PIN</string>
+    <string name="lock_toggle_subtitle">Minta sidik jari, wajah, atau PIN perangkat saat aplikasi dibuka.</string>
+    <string name="lock_now_action">Kunci Sekarang</string>
+    <string name="lock_status_available">Siap digunakan</string>
+    <string name="lock_status_not_enrolled">Belum ada biometrik atau PIN perangkat yang aktif.</string>
+    <string name="lock_status_unavailable">Perangkat tidak mendukung kunci biometrik maupun PIN.</string>
+    <string name="lock_screen_title">Session Switcher Terkunci</string>
+    <string name="lock_screen_subtitle">Verifikasi dengan biometrik atau PIN perangkat untuk membuka sesi akun Anda.</string>
+    <string name="lock_unlock_button">Buka Kunci</string>
+    <string name="lock_prompt_title">Buka Session Switcher</string>
+    <string name="lock_prompt_subtitle">Gunakan biometrik atau PIN perangkat Anda</string>
+    <string name="msg_lock_enabled">Kunci aplikasi diaktifkan.</string>
+    <string name="msg_lock_disabled">Kunci aplikasi dinonaktifkan.</string>
+    <string name="msg_lock_cancelled">Verifikasi dibatalkan. Ketuk Buka Kunci untuk mencoba lagi.</string>
+    <string name="msg_lock_error">Verifikasi gagal: %1$s</string>
+    <string name="msg_lock_cannot_enable">Aktifkan PIN, pola, atau biometrik di Pengaturan perangkat terlebih dahulu.</string>
+    <string name="status_roadmap_tahap2_title">Cakupan Aktif (Tahap 1–2)</string>
+    <string name="status_roadmap_tahap2_body">Profil terpisah, kelola aplikasi &amp; akun, label &amp; warna akun, kunci biometrik/PIN, upload/download terisolasi, serta kolom tempel link login.</string>
+
+    <!-- Tahap 3: Mode Ganda -->
+    <string name="dual_mode_toggle">Mode ganda</string>
+    <string name="dual_mode_on">Mode ganda aktif</string>
+    <string name="dual_mode_off">Mode ganda nonaktif</string>
+    <string name="dual_mode_divider_desc">Geser pembatas atas dan bawah</string>
+    <string name="dual_mode_pick_bottom">Pilih akun bawah</string>
+    <string name="dual_mode_need_second_title">Perlu akun kedua</string>
+    <string name="dual_mode_need_second_body">Tambahkan minimal dua akun untuk menampilkan dua sesi atas-bawah secara bersamaan.</string>
+
+    <!-- Tahap 3: Foreground Service & Notifikasi -->
+    <string name="fgs_channel_name">Sesi WebView Aktif</string>
+    <string name="fgs_channel_desc">Notifikasi saat layanan penjaga sesi aktif menjaga hingga 4 tab WebView tetap terbuka.</string>
+    <string name="fgs_notification_title">Session Switcher aktif</string>
+    <string name="fgs_notification_body">%1$d sesi akun terbuka di memori (maks. 4)</string>
+    <string name="fgs_action_open">Buka</string>
+    <string name="fgs_action_stop">Hentikan</string>
+    <string name="fgs_section_title">Layanan Latar Belakang</string>
+    <string name="fgs_toggle_title">Pertahankan sesi aktif (foreground service)</string>
+    <string name="fgs_toggle_subtitle">Menampilkan notifikasi agar maksimal 4 WebView tidak mudah ditutup sistem saat pindah aplikasi.</string>
+    <string name="fgs_status_running">Berjalan (%1$d tab aktif)</string>
+    <string name="fgs_status_stopped">Tidak aktif</string>
+    <string name="msg_fgs_started">Layanan latar belakang aktif.</string>
+    <string name="msg_fgs_stopped">Layanan latar belakang dihentikan.</string>
+    <string name="msg_notif_permission_denied">Izin notifikasi ditolak; layanan tetap dijaga saat aplikasi terbuka.</string>
+
+    <!-- Tahap 3: Hibernasi Manual -->
+    <string name="action_hibernate">Hibernasi</string>
+    <string name="action_wake">Bangunkan</string>
+    <string name="status_hibernated">Dihibernasi</string>
+    <string name="hibernate_card_title">Akun sedang dihibernasi</string>
+    <string name="hibernate_card_body">WebView untuk “%1$s” ditutup untuk menghemat memori. Data login dan cookie tetap tersimpan aman di profilnya.</string>
+    <string name="msg_account_hibernated">“%1$s” dihibernasi. Login tetap tersimpan.</string>
+    <string name="msg_account_woken">“%1$s” dibuka kembali.</string>
+
+    <!-- Tahap 3: Bagikan ke Akun -->
+    <string name="share_dialog_title">Bagikan ke Akun</string>
+    <string name="share_dialog_subtitle">Pilih akun tujuan. Konten tidak akan dikirim otomatis.</string>
+    <string name="share_preview_files">%1$d file siap dipakai di akun tujuan</string>
+    <string name="share_no_accounts">Belum ada akun. Tambahkan akun terlebih dahulu.</string>
+    <string name="share_banner_title_text">Teks dibagikan (tidak dikirim otomatis)</string>
+    <string name="share_banner_title_files">%1$d file dibagikan (ketuk unggah di halaman web)</string>
+    <string name="share_copy_text">Salin teks</string>
+    <string name="share_open_link">Buka link</string>
+    <string name="share_use_for_upload">Siap diunggah</string>
+    <string name="msg_share_copied">Teks dibagikan disalin ke papan klip.</string>
+    <string name="msg_share_files_attached">File dibagikan siap dipilih saat halaman meminta unggahan.</string>
+
+    <!-- Tahap 3: Backup & Restore JSON -->
+    <string name="backup_section_title">Backup &amp; Restore JSON</string>
+    <string name="backup_section_subtitle">Hanya menyimpan nama aplikasi, URL, nama akun, label, dan warna. Tanpa password atau cookie.</string>
+    <string name="backup_export_action">Ekspor JSON</string>
+    <string name="backup_import_action">Impor JSON</string>
+    <string name="msg_backup_exported">Backup JSON berhasil disimpan (%1$d aplikasi, %2$d akun).</string>
+    <string name="msg_backup_export_failed">Gagal menyimpan file backup JSON.</string>
+    <string name="msg_backup_imported">Backup dipulihkan: %1$d aplikasi baru, %2$d akun baru.</string>
+    <string name="msg_backup_imported_skipped">Dipulihkan: %1$d aplikasi baru, %2$d akun baru (%3$d dilewati).</string>
+    <string name="msg_backup_import_invalid">File backup tidak valid atau bukan format Session Switcher.</string>
+    <string name="msg_backup_import_failed">Gagal membaca file backup JSON.</string>
+
+    <string name="status_roadmap_tahap3_title">Cakupan Aktif (Tahap 1–3)</string>
+    <string name="status_roadmap_tahap3_body">Profil terpisah, kelola aplikasi &amp; akun, label &amp; warna, kunci biometrik/PIN, upload/download, tempel link login, mode ganda, foreground service, hibernasi manual, bagikan ke akun, dan backup JSON.</string>
+
+    <!-- Tahap 4: Usage Muse -->
+    <string name="nav_muse">Muse</string>
+    <string name="muse_check_usage">Cek usage</string>
+    <string name="muse_read_now">Baca</string>
+    <string name="muse_unreadable">Tidak terbaca</string>
+    <string name="muse_never_checked">Belum dicek</string>
+    <string name="muse_used_format">%1$d%% terpakai</string>
+    <string name="muse_label_percent">Terpakai</string>
+    <string name="muse_label_reset">Tanggal reset</string>
+    <string name="muse_label_tokens">Sisa token</string>
+    <string name="muse_label_last_checked">Terakhir dicek</string>
+    <string name="muse_reminder_scheduled">Pengingat reset aktif</string>
+    <string name="muse_summary_title">Ringkasan Usage Muse</string>
+    <string name="muse_summary_subtitle">Urut dari jadwal reset terdekat. Semua data dibaca lokal di perangkat.</string>
+    <string name="muse_summary_empty_title">Belum ada akun Muse</string>
+    <string name="muse_summary_empty_body">Tambahkan akun untuk aplikasi web muse.ai agar Anda bisa memantau penggunaan kuota dan pengingat tanggal reset.</string>
+    <string name="muse_add_account_cta">Tambah Akun Muse</string>
+    <string name="muse_guide_manual_title">Buka Settings &gt; General &gt; Usage</string>
+    <string name="muse_guide_manual_body">Navigasi otomatis belum menemukan menu Usage. Silakan buka Settings &gt; General &gt; Usage secara manual di halaman Muse, lalu ketuk Baca.</string>
+    <string name="muse_guide_checking">Mencari halaman Settings &gt; General &gt; Usage…</string>
+    <string name="muse_msg_wrong_domain">Buka halaman muse.ai terlebih dahulu sebelum menekan Baca.</string>
+    <string name="muse_msg_read_ok">Usage “%1$s” diperbarui (%2$s).</string>
+    <string name="muse_msg_read_empty">Tidak ada data usage yang terbaca di halaman ini (ditulis “Tidak terbaca”).</string>
+    <string name="muse_msg_reminder_set">Pengingat reset dijadwalkan untuk “%1$s”.</string>
+    <string name="muse_notif_channel_name">Pengingat Reset Muse</string>
+    <string name="muse_notif_channel_desc">Notifikasi saat tanggal reset kuota akun Muse yang terbaca telah tiba.</string>
+    <string name="muse_notif_title">Jadwal reset Muse tiba</string>
+    <string name="muse_notif_body">Akun “%1$s” telah mencapai waktu reset kuota yang tercatat.</string>
+    <string name="muse_last_checked_short">Dicek %1$s</string>
+    <string name="muse_privacy_local_note">Tidak ada data usage yang dikirim ke luar perangkat. Nilai yang tidak ditemukan ditulis apa adanya sebagai “Tidak terbaca”.</string>
+
+    <string name="status_roadmap_tahap4_title">Cakupan Aktif (Tahap 1–4 Lengkap)</string>
+    <string name="status_roadmap_tahap4_body">Seluruh fitur Tahap 1–4 aktif: profil terpisah, CRUD aplikasi &amp; akun, label &amp; warna, kunci biometrik/PIN, upload/download, tempel link login, mode ganda, foreground service, hibernasi, bagikan ke akun, backup JSON, dan usage Muse dengan pengingat WorkManager.</string>
+</resources>

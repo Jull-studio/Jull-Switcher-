@@ -1,0 +1,6 @@
+{
+  "name": "Session Switcher",
+  "description": "Pengelola banyak akun pribadi pada berbagai aplikasi web dengan profil WebView terpisah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
