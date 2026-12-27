@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,22 +25,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Analytics
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -67,9 +79,12 @@ fun MuseUsageScreen(
     uiState: MainUiState,
     bottomDockPadding: Dp,
     onCheckUsage: (AccountSessionItem) -> Unit,
+    onCheckAllUsage: (List<AccountSessionItem>) -> Unit,
+    isCheckingAll: Boolean,
+    checkingAllCurrent: Int,
+    checkingAllTotal: Int,
     onOpenAccount: (Long) -> Unit,
     onAddMuseAccount: () -> Unit,
-    onTestResetNotification: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val museAccounts = uiState.museSessionsSortedByReset
@@ -83,22 +98,69 @@ fun MuseUsageScreen(
             start = 16.dp,
             end = 16.dp,
             top = 12.dp,
-            bottom = bottomDockPadding + 16.dp,
+            bottom = bottomDockPadding + 28.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = stringResource(R.string.muse_summary_title),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = NeuTextPrimary,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = stringResource(R.string.muse_summary_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NeuTextSecondary,
-                )
+                if (museAccounts.isNotEmpty()) {
+                    NeuPressable(
+                        onClick = { onCheckAllUsage(museAccounts) },
+                        enabled = !isCheckingAll,
+                        cornerRadius = 12.dp,
+                        fillColor = NeuAccentContainer,
+                        borderColor = NeuAccent.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("muse_check_all_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (isCheckingAll) {
+                                CircularProgressIndicator(
+                                    color = NeuAccent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.muse_checking_all_progress,
+                                        checkingAllCurrent,
+                                        checkingAllTotal,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NeuAccent,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    tint = NeuAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.muse_check_all),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NeuAccent,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -107,27 +169,27 @@ fun MuseUsageScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .neuRaisedSurface(cornerRadius = 22.dp)
-                        .padding(28.dp),
+                        .neuRaisedSurface(cornerRadius = 20.dp)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
-                            .neuSunkenSurface(cornerRadius = 16.dp),
+                            .size(52.dp)
+                            .neuSunkenSurface(cornerRadius = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Analytics,
                             contentDescription = null,
                             tint = NeuAccent,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                     Text(
                         text = stringResource(R.string.muse_summary_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = NeuTextPrimary,
                         textAlign = TextAlign.Center,
                     )
@@ -143,7 +205,7 @@ fun MuseUsageScreen(
                             containerColor = NeuAccent,
                             contentColor = NeuOnAccent,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("empty_add_muse_button"),
@@ -162,65 +224,9 @@ fun MuseUsageScreen(
             items(museAccounts, key = { it.account.id }) { item ->
                 MuseAccountSummaryCard(
                     item = item,
+                    isCheckingAll = isCheckingAll,
                     onCheckUsage = { onCheckUsage(item) },
                     onOpen = { onOpenAccount(item.account.id) },
-                )
-            }
-        }
-
-        item(key = "test_notification") {
-            NeuPressable(
-                onClick = onTestResetNotification,
-                cornerRadius = 14.dp,
-                fillColor = NeuAccentContainer,
-                borderColor = NeuAccent.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("muse_test_notif_button"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.NotificationsActive,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.muse_test_notif_button),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NeuAccent,
-                    )
-                }
-            }
-        }
-
-        item(key = "privacy_note") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuSunkenSurface(cornerRadius = 16.dp)
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = NeuAccent,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.muse_privacy_local_note),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NeuTextSecondary,
                 )
             }
         }
@@ -230,6 +236,7 @@ fun MuseUsageScreen(
 @Composable
 private fun MuseAccountSummaryCard(
     item: AccountSessionItem,
+    isCheckingAll: Boolean,
     onCheckUsage: () -> Unit,
     onOpen: () -> Unit,
 ) {
@@ -238,76 +245,55 @@ private fun MuseAccountSummaryCard(
     val unreadable = stringResource(R.string.muse_unreadable)
     val usedPercent = account.usagePercent
     val progressColor = usageThresholdColor(usedPercent, accountColor)
+    var expanded by remember(account.id) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .neuRaisedSurface(cornerRadius = 20.dp)
-            .padding(16.dp)
+            .neuRaisedSurface(cornerRadius = 18.dp)
+            .clickable { expanded = !expanded }
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 10.dp)
             .testTag("muse_card_${account.id}"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Header row: color dot + name + label + reminder chip
+        // Compact header row: color dot + name + label + icon Cek usage + Buka
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
                     .background(accountColor),
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = account.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (account.label.isNotBlank()) {
-                        Text(
-                            text = account.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accountColor,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(accountColor.copy(alpha = 0.16f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = if (account.usageLastCheckedAt > 0L) {
-                        stringResource(
-                            R.string.muse_last_checked_short,
-                            MuseUsageParser.formatCheckedTime(account.usageLastCheckedAt),
-                        )
-                    } else {
-                        stringResource(R.string.muse_never_checked)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NeuTextMuted,
+                    text = account.displayName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = NeuTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-            }
-
-            if (account.usageReminderScheduled) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(NeuSuccess.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                if (account.label.isNotBlank()) {
+                    Text(
+                        text = account.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accountColor,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accountColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                if (account.usageReminderScheduled) {
                     Icon(
                         imageVector = Icons.Outlined.NotificationsActive,
                         contentDescription = stringResource(R.string.muse_reminder_scheduled),
@@ -316,34 +302,60 @@ private fun MuseAccountSummaryCard(
                     )
                 }
             }
-        }
 
-        // Progress bar + percentage readout
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            IconButton(
+                onClick = onCheckUsage,
+                enabled = !isCheckingAll,
+                modifier = Modifier.testTag("muse_check_usage_${account.id}"),
             ) {
-                Text(
-                    text = stringResource(R.string.muse_label_percent),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NeuTextSecondary,
-                )
-                Text(
-                    text = if (usedPercent != null) {
-                        stringResource(R.string.muse_used_format, usedPercent)
-                    } else {
-                        unreadable
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (usedPercent != null) progressColor else NeuTextMuted,
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.muse_check_usage),
+                    tint = if (!isCheckingAll) NeuAccent else NeuTextMuted,
+                    modifier = Modifier.size(20.dp),
                 )
             }
+
+            NeuPressable(
+                onClick = onOpen,
+                cornerRadius = 10.dp,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(end = 6.dp)
+                    .testTag("muse_open_account_${account.id}"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = NeuTextPrimary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.action_open),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NeuTextPrimary,
+                    )
+                }
+            }
+        }
+
+        // Progress bar always accompanied by percentage text
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
+                    .weight(1f)
+                    .height(7.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(NeuSurfaceSunken),
             ) {
@@ -351,129 +363,99 @@ private fun MuseAccountSummaryCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth((usedPercent.coerceIn(0, 100)) / 100f)
-                            .height(8.dp)
+                            .height(7.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(progressColor),
                     )
                 }
             }
-        }
-
-        // Reset date & Remaining tokens readouts
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            UsageMetricTile(
-                label = stringResource(R.string.muse_label_reset),
-                value = account.usageResetText?.takeIf { it.isNotBlank() } ?: unreadable,
-                isReadable = !account.usageResetText.isNullOrBlank(),
-                modifier = Modifier.weight(1f),
-            )
-            UsageMetricTile(
-                label = stringResource(R.string.muse_label_tokens),
-                value = account.usageRemainingTokens?.takeIf { it.isNotBlank() } ?: unreadable,
-                isReadable = !account.usageRemainingTokens.isNullOrBlank(),
-                modifier = Modifier.weight(1f),
+            Text(
+                text = if (usedPercent != null) {
+                    stringResource(R.string.muse_used_format, usedPercent)
+                } else {
+                    unreadable
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (usedPercent != null) progressColor else NeuTextMuted,
+                maxLines = 1,
             )
         }
 
-        // Action row
+        // Compact footer: reset date + last checked time + expand chevron for tokens
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            NeuPressable(
-                onClick = onCheckUsage,
-                cornerRadius = 12.dp,
-                fillColor = NeuAccentContainer,
-                borderColor = NeuAccent.copy(alpha = 0.45f),
+            Text(
+                text = account.usageResetText?.takeIf { it.isNotBlank() } ?: unreadable,
+                style = if (!account.usageResetText.isNullOrBlank()) MonoCaptionStyle else MaterialTheme.typography.labelSmall,
+                color = if (!account.usageResetText.isNullOrBlank()) NeuTextPrimary else NeuTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (account.usageLastCheckedAt > 0L) {
+                    stringResource(
+                        R.string.muse_last_checked_short,
+                        MuseUsageParser.formatCheckedTime(account.usageLastCheckedAt),
+                    )
+                } else {
+                    stringResource(R.string.muse_never_checked)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = NeuTextMuted,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = NeuTextMuted,
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("muse_check_usage_${account.id}"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.muse_check_usage),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NeuAccent,
-                    )
-                }
-            }
+                    .padding(start = 2.dp)
+                    .size(16.dp),
+            )
+        }
 
-            NeuPressable(
-                onClick = onOpen,
-                cornerRadius = 12.dp,
+        // Token info only shown when card is expanded, labeled strictly as read from the Usage page.
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Row(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("muse_open_account_${account.id}"),
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, end = 8.dp)
+                    .neuSunkenSurface(cornerRadius = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = NeuTextPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.action_open),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NeuTextPrimary,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.muse_label_tokens_usage),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeuTextSecondary,
+                )
+                Text(
+                    text = account.usageRemainingTokens?.takeIf { it.isNotBlank() } ?: unreadable,
+                    style = if (!account.usageRemainingTokens.isNullOrBlank()) MonoCaptionStyle else MaterialTheme.typography.labelSmall,
+                    color = if (!account.usageRemainingTokens.isNullOrBlank()) NeuTextPrimary else NeuTextMuted,
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun UsageMetricTile(
-    label: String,
-    value: String,
-    isReadable: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .neuSunkenSurface(cornerRadius = 12.dp)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = NeuTextMuted,
-        )
-        Text(
-            text = value,
-            style = if (isReadable) MonoCaptionStyle else MaterialTheme.typography.bodyMedium,
-            color = if (isReadable) NeuTextPrimary else NeuTextMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
 internal fun usageThresholdColor(percent: Int?, fallback: Color): Color {
     if (percent == null) return fallback
     return when {
-        percent >= 90 -> NeuDanger
-        percent >= 75 -> NeuWarning
+        percent > 90 -> NeuDanger
+        percent >= 70 -> NeuWarning
         else -> NeuSuccess
     }
 }

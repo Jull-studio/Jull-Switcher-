@@ -27,11 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
@@ -192,8 +192,8 @@ fun NeuPressable(
 }
 
 /**
- * Floating bottom dockbar (max 5 items; Tahap 1 renders 3 functional items).
- * Uses soft outer elevation safely outside scrolling containers.
+ * Slim docked bottom navigation bar (56dp content row + system navigation bar inset)
+ * designed to sit beneath the main content instead of overlapping WebView pages.
  */
 @Composable
 fun FloatingDockBar(
@@ -228,41 +228,31 @@ fun FloatingDockBar(
             DockNavItem(
                 tab = DockTab.STATUS,
                 labelRes = R.string.nav_info,
-                selectedIcon = Icons.Rounded.Shield,
-                unselectedIcon = Icons.Outlined.Shield,
+                selectedIcon = Icons.Rounded.Settings,
+                unselectedIcon = Icons.Outlined.Settings,
                 testTag = "dock_tab_status",
             ),
         )
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
+            .background(NeuSurfaceElevated)
+            .navigationBarsPadding(),
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(NeuHighlight.copy(alpha = 0.55f)),
+        )
         Row(
             modifier = Modifier
-                .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .shadow(
-                    elevation = 14.dp,
-                    shape = RoundedCornerShape(28.dp),
-                    ambientColor = NeuShadow,
-                    spotColor = NeuShadow,
-                )
-                .clip(RoundedCornerShape(28.dp))
-                .background(NeuSurfaceElevated)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(NeuHighlight.copy(alpha = 0.8f), NeuShadow.copy(alpha = 0.7f)),
-                    ),
-                    shape = RoundedCornerShape(28.dp),
-                )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .height(56.dp)
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEach { item ->
@@ -281,20 +271,19 @@ fun FloatingDockBar(
                     label = "dock_fg",
                 )
                 val scale by animateFloatAsState(
-                    targetValue = if (pressed && !reduceMotion) 0.94f else 1f,
+                    targetValue = if (pressed && !reduceMotion) 0.95f else 1f,
                     animationSpec = tween(if (reduceMotion) 0 else 150),
                     label = "dock_scale",
                 )
 
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .height(56.dp)
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
                         }
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(bgColor)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = ripple(color = NeuAccent.copy(alpha = 0.25f)),
@@ -302,35 +291,34 @@ fun FloatingDockBar(
                             onClick = { onTabSelected(item.tab) },
                         )
                         .semantics { selected = isSelected }
-                        .testTag(item.testTag)
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .testTag(item.testTag),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                        contentDescription = stringResource(item.labelRes),
-                        tint = fgColor,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(item.labelRes),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = fgColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .width(if (isSelected) 18.dp else 0.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) NeuAccent else Color.Transparent),
-                    )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bgColor)
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = stringResource(item.labelRes),
+                            tint = fgColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(item.labelRes),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = fgColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

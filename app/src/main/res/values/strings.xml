@@ -4,7 +4,7 @@
     <!-- Navigasi Dockbar -->
     <string name="nav_sessions">Sesi</string>
     <string name="nav_accounts">Akun</string>
-    <string name="nav_info">Status</string>
+    <string name="nav_info">Pengaturan</string>
 
     <!-- Umum -->
     <string name="action_add">Tambah</string>
@@ -234,8 +234,11 @@
     <string name="muse_label_reset">Tanggal reset</string>
     <string name="muse_label_tokens">Sisa token</string>
     <string name="muse_reminder_scheduled">Pengingat reset aktif</string>
-    <string name="muse_summary_title">Ringkasan Usage Muse</string>
+    <string name="muse_summary_title">Usage Muse</string>
     <string name="muse_summary_subtitle">Urut dari jadwal reset terdekat. Semua data dibaca lokal di perangkat.</string>
+    <string name="muse_check_all">Cek semua</string>
+    <string name="muse_checking_all_progress">Mengecek %1$d/%2$d…</string>
+    <string name="muse_label_tokens_usage">Sisa token (halaman Usage)</string>
     <string name="muse_summary_empty_title">Belum ada akun Muse</string>
     <string name="muse_summary_empty_body">Tambahkan akun untuk aplikasi web muse.ai agar Anda bisa memantau penggunaan kuota dan pengingat tanggal reset.</string>
     <string name="muse_add_account_cta">Tambah Akun Muse</string>
@@ -253,8 +256,6 @@
     <string name="muse_last_checked_short">Dicek %1$s</string>
     <string name="muse_privacy_local_note">Tidak ada data usage yang dikirim ke luar perangkat. Nilai yang tidak ditemukan ditulis apa adanya sebagai “Tidak terbaca”.</string>
 
-    <string name="status_roadmap_tahap4_title">Cakupan Aktif (Tahap 1–4 Lengkap)</string>
-    <string name="status_roadmap_tahap4_body">Seluruh fitur Tahap 1–4 aktif: profil terpisah, CRUD aplikasi &amp; akun, label &amp; warna, kunci biometrik/PIN, upload/download, tempel link login, mode ganda, foreground service, hibernasi, bagikan ke akun, backup JSON, dan usage Muse dengan pengingat WorkManager.</string>
 
     <!-- Popup Login & Download Blob -->
     <string name="popup_login_title">Jendela Login</string>
@@ -302,5 +303,40 @@
 
     <string name="search_accounts_placeholder">Cari akun…</string>
     <string name="filter_all_apps">Semua</string>
+    <string name="fullscreen_enter_desc">Layar penuh</string>
     <string name="fullscreen_exit_desc">Keluar layar penuh</string>
+    <string name="menu_search_accounts">Cari / filter akun</string>
+    <string name="account_status_active">Aktif</string>
+    <string name="account_status_sleep">Tidur</string>
+    <string name="account_status_saved">Tersimpan</string>
+    <string name="action_logout_short">Keluar</string>
+    <string name="backup_menu_desc">Backup &amp; Restore</string>
+    <string name="manage_expand_desc">Tampilkan akun</string>
+    <string name="manage_collapse_desc">Sembunyikan akun</string>
+
+    <!-- Pengaturan & Tentang -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_group_security">Keamanan</string>
+    <string name="settings_group_sessions">Sesi</string>
+    <string name="settings_group_web">Web</string>
+    <string name="settings_group_other">Lainnya</string>
+    <string name="settings_app_lock_title">Kunci aplikasi</string>
+    <string name="settings_app_lock_desc">Minta sidik jari, wajah, atau PIN perangkat saat aplikasi dibuka.</string>
+    <string name="settings_flag_secure_title">Blokir screenshot</string>
+    <string name="settings_flag_secure_desc">Cegah tangkapan layar dan pratinjau aplikasi di daftar terbaru.</string>
+    <string name="settings_keep_alive_title">Tetap aktif di latar</string>
+    <string name="settings_keep_alive_desc">Jaga hingga 4 tab tetap terbuka lewat notifikasi saat pindah aplikasi.</string>
+    <string name="settings_keep_alive_desc_running">Aktif menjaga %1$d tab agar tidak mudah ditutup sistem.</string>
+    <string name="settings_web_dark_mode_title">Mode gelap halaman web</string>
+    <string name="settings_web_dark_mode_desc">Terapkan tampilan gelap pada halaman web yang mendukungnya.</string>
+    <string name="settings_third_party_cookies_title">Cookie pihak ketiga</string>
+    <string name="settings_third_party_cookies_desc">Diperlukan beberapa login SSO/OAuth dan tetap terpisah per akun.</string>
+    <string name="settings_test_notif_title">Uji notifikasi</string>
+    <string name="settings_test_notif_desc">Kirim contoh pengingat reset kuota Muse ke perangkat.</string>
+    <string name="settings_about_title">Tentang</string>
+    <string name="settings_about_desc">Status isolasi, versi WebView, prinsip keamanan, dan versi aplikasi.</string>
+    <string name="about_version_format">Versi %1$s (%2$d)</string>
+    <string name="about_status_section_title">Status &amp; Statistik</string>
+    <string name="about_webview_version_label">Versi WebView</string>
+    <string name="about_active_sessions_label">Sesi aktif</string>
 </resources>

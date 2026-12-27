@@ -18,8 +18,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,11 +37,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.data.AccountSessionItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.core.content.ContextCompat
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -469,15 +483,61 @@ private fun SessionSwitcherRoot(
     val fullscreenView by viewModel.customFullscreenView.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val localView = LocalView.current
+    val density = LocalDensity.current
+    var isSessionFullscreen by remember { mutableStateOf(false) }
+    var batchMuseQueue by remember { mutableStateOf<List<AccountSessionItem>>(emptyList()) }
+    var batchMuseIndex by remember { mutableIntStateOf(0) }
+    val latestGuideState by rememberUpdatedState(uiState.runtimeState.museGuideState)
+
+    val isCheckingAllMuse = batchMuseQueue.isNotEmpty()
+    LaunchedEffect(batchMuseQueue, batchMuseIndex) {
+        val current = batchMuseQueue.getOrNull(batchMuseIndex) ?: return@LaunchedEffect
+        viewModel.startCheckMuseUsage(current)
+        // Wait for the ViewModel's async navigation to settle (either read completed or manual prompt).
+        delay(650L)
+        val settled = withTimeoutOrNull(8_000L) {
+            snapshotFlow { latestGuideState }
+                .first { guide ->
+                    guide == null || guide.accountId != current.account.id || guide.needsManualOpen
+                }
+        }
+        if (settled?.needsManualOpen == true) {
+            // Pause batch on this account so the user can follow the manual guide.
+            batchMuseQueue = emptyList()
+            batchMuseIndex = 0
+            return@LaunchedEffect
+        }
+        if (batchMuseIndex + 1 < batchMuseQueue.size) {
+            delay(350L)
+            batchMuseIndex += 1
+        } else {
+            batchMuseQueue = emptyList()
+            batchMuseIndex = 0
+            viewModel.selectDockTab(DockTab.MUSE_USAGE)
+        }
+    }
+
+    val activeSessionFullscreen = isSessionFullscreen &&
+        uiState.selectedTab == DockTab.SESSIONS &&
+        uiState.activeSession != null &&
+        !uiState.securityState.isLocked
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    LaunchedEffect(uiState.selectedTab, uiState.activeSession?.account?.id, uiState.securityState.isLocked) {
+        if (uiState.selectedTab != DockTab.SESSIONS || uiState.activeSession == null || uiState.securityState.isLocked) {
+            isSessionFullscreen = false
+        }
+    }
 
     LaunchedEffect(uiState.securityState.flagSecureEnabled) {
         onApplyFlagSecure(uiState.securityState.flagSecureEnabled)
     }
 
-    LaunchedEffect(fullscreenView) {
+    val shouldHideSystemBars = fullscreenView != null || activeSessionFullscreen
+    LaunchedEffect(shouldHideSystemBars) {
         val window = (localView.context as? Activity)?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, localView)
-        if (fullscreenView != null) {
+        if (shouldHideSystemBars) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -506,7 +566,7 @@ private fun SessionSwitcherRoot(
         viewModel.selectDockTab(DockTab.SESSIONS)
     }
 
-    val dockClearance = 92.dp
+    val dockClearance = 0.dp
 
     Scaffold(
         modifier = Modifier
@@ -514,122 +574,144 @@ private fun SessionSwitcherRoot(
             .background(NeuBase),
         containerColor = NeuBase,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = if (uiState.securityState.isLocked) 16.dp else dockClearance),
-            ) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = NeuSurfaceElevated,
-                    contentColor = NeuTextPrimary,
-                    actionColor = NeuAccent,
-                    shape = RoundedCornerShape(14.dp),
-                )
-            }
-        },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding(),
+                .imePadding()
+                .then(if (activeSessionFullscreen) Modifier else Modifier.statusBarsPadding()),
         ) {
-            when {
-                !uiState.securityState.isAuthLoaded -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(NeuBase),
-                    )
-                }
-
-                uiState.securityState.isLocked -> {
-                    LockScreenOverlay(onUnlockClick = onRequestUnlock)
-                }
-
-                else -> {
-                    when (uiState.selectedTab) {
-                        DockTab.SESSIONS -> SessionsScreen(
-                            uiState = uiState,
-                            bottomDockPadding = dockClearance,
-                            onSelectAccount = viewModel::selectAccountTab,
-                            onAddAccount = { viewModel.openAddAccountDialog() },
-                            onOpenManageApps = { viewModel.selectDockTab(DockTab.ACCOUNTS) },
-                            onAcquireWebView = viewModel::acquireWebViewForSession,
-                            onBack = viewModel::goBack,
-                            onForward = viewModel::goForward,
-                            onReload = viewModel::reloadSession,
-                            onHome = viewModel::goHome,
-                            onLogoutRequest = viewModel::requestLogoutConfirmation,
-                            onOpenLoginLink = viewModel::openLoginLink,
-                            onToggleDualMode = viewModel::toggleDualMode,
-                            onSelectSecondaryAccount = viewModel::selectSecondaryAccount,
-                            onUpdateDualSplitRatio = viewModel::updateDualSplitRatio,
-                            onHibernateAccount = viewModel::hibernateAccount,
-                            onWakeAccount = viewModel::wakeAccount,
-                            onDismissShareBanner = viewModel::dismissShareBanner,
-                            onCheckMuseUsage = viewModel::startCheckMuseUsage,
-                            onReadMuseUsage = viewModel::readMuseUsageNow,
-                            onDismissMuseGuide = viewModel::dismissMuseGuide,
-                            onGetPopupWebView = viewModel::getPopupWebView,
-                            onPopupBack = viewModel::goBackInPopup,
-                            onClosePopup = viewModel::closePopup,
-                            onToggleDesktopMode = viewModel::toggleDesktopMode,
-                            onCopyCleanUrl = onCopyCleanUrl,
-                            onShareCleanUrl = onShareCleanUrl,
-                            onFindInPage = viewModel::findInPage,
-                            onFindNext = viewModel::findNext,
-                            onClearFind = { viewModel.clearFind() },
-                            onNotify = viewModel::notifyMessage,
-                        )
-
-                        DockTab.MUSE_USAGE -> MuseUsageScreen(
-                            uiState = uiState,
-                            bottomDockPadding = dockClearance,
-                            onCheckUsage = viewModel::startCheckMuseUsage,
-                            onOpenAccount = viewModel::selectAccountTab,
-                            onAddMuseAccount = viewModel::openAddMuseAccount,
-                            onTestResetNotification = onTestResetNotification,
-                        )
-
-                        DockTab.ACCOUNTS -> ManageAccountsScreen(
-                            uiState = uiState,
-                            bottomDockPadding = dockClearance,
-                            onAddApp = viewModel::openAddAppDialog,
-                            onEditApp = viewModel::openEditAppDialog,
-                            onDeleteApp = viewModel::requestDeleteAppConfirmation,
-                            onAddAccount = { appId -> viewModel.openAddAccountDialog(appId) },
-                            onOpenAccount = viewModel::selectAccountTab,
-                            onEditAccount = viewModel::openEditAccountDialog,
-                            onHibernateAccount = viewModel::hibernateAccount,
-                            onWakeAccount = viewModel::wakeAccount,
-                            onLogoutAccount = viewModel::requestLogoutConfirmation,
-                            onDeleteAccount = viewModel::requestDeleteAccountConfirmation,
-                            onExportBackup = onExportBackup,
-                            onImportBackup = onImportBackup,
-                        )
-
-                        DockTab.STATUS -> StatusInfoScreen(
-                            uiState = uiState,
-                            bottomDockPadding = dockClearance,
-                            onToggleAppLock = viewModel::setAppLockEnabled,
-                            onLockNow = viewModel::lockNowIfEnabled,
-                            onToggleKeepAlive = onToggleKeepAlive,
-                            onToggleFlagSecure = viewModel::setFlagSecureEnabled,
-                            onToggleWebDarkMode = viewModel::setWebDarkModeEnabled,
-                            onToggleThirdPartyCookies = viewModel::setThirdPartyCookiesEnabled,
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                when {
+                    !uiState.securityState.isAuthLoaded -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(NeuBase),
                         )
                     }
 
-                    FloatingDockBar(
-                        selectedTab = uiState.selectedTab,
-                        onTabSelected = viewModel::selectDockTab,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                    uiState.securityState.isLocked -> {
+                        LockScreenOverlay(onUnlockClick = onRequestUnlock)
+                    }
+
+                    else -> {
+                        when (uiState.selectedTab) {
+                            DockTab.SESSIONS -> SessionsScreen(
+                                uiState = uiState,
+                                bottomDockPadding = dockClearance,
+                                isSessionFullscreen = activeSessionFullscreen,
+                                onSetSessionFullscreen = { isSessionFullscreen = it },
+                                onSelectAccount = viewModel::selectAccountTab,
+                                onAddAccount = { viewModel.openAddAccountDialog() },
+                                onOpenManageApps = { viewModel.selectDockTab(DockTab.ACCOUNTS) },
+                                onAcquireWebView = viewModel::acquireWebViewForSession,
+                                onBack = viewModel::goBack,
+                                onForward = viewModel::goForward,
+                                onReload = viewModel::reloadSession,
+                                onHome = viewModel::goHome,
+                                onLogoutRequest = viewModel::requestLogoutConfirmation,
+                                onOpenLoginLink = viewModel::openLoginLink,
+                                onToggleDualMode = viewModel::toggleDualMode,
+                                onSelectSecondaryAccount = viewModel::selectSecondaryAccount,
+                                onUpdateDualSplitRatio = viewModel::updateDualSplitRatio,
+                                onHibernateAccount = viewModel::hibernateAccount,
+                                onWakeAccount = viewModel::wakeAccount,
+                                onDismissShareBanner = viewModel::dismissShareBanner,
+                                onCheckMuseUsage = viewModel::startCheckMuseUsage,
+                                onReadMuseUsage = viewModel::readMuseUsageNow,
+                                onDismissMuseGuide = viewModel::dismissMuseGuide,
+                                onGetPopupWebView = viewModel::getPopupWebView,
+                                onPopupBack = viewModel::goBackInPopup,
+                                onClosePopup = viewModel::closePopup,
+                                onToggleDesktopMode = viewModel::toggleDesktopMode,
+                                onCopyCleanUrl = onCopyCleanUrl,
+                                onShareCleanUrl = onShareCleanUrl,
+                                onFindInPage = viewModel::findInPage,
+                                onFindNext = viewModel::findNext,
+                                onClearFind = { viewModel.clearFind() },
+                                onNotify = viewModel::notifyMessage,
+                            )
+
+                            DockTab.MUSE_USAGE -> MuseUsageScreen(
+                                uiState = uiState,
+                                bottomDockPadding = dockClearance,
+                                onCheckUsage = viewModel::startCheckMuseUsage,
+                                onCheckAllUsage = { accounts ->
+                                    if (accounts.isNotEmpty() && batchMuseQueue.isEmpty()) {
+                                        batchMuseIndex = 0
+                                        batchMuseQueue = accounts
+                                    }
+                                },
+                                isCheckingAll = isCheckingAllMuse,
+                                checkingAllCurrent = (batchMuseIndex + 1).coerceAtMost(batchMuseQueue.size),
+                                checkingAllTotal = batchMuseQueue.size,
+                                onOpenAccount = viewModel::selectAccountTab,
+                                onAddMuseAccount = viewModel::openAddMuseAccount,
+                            )
+
+                            DockTab.ACCOUNTS -> ManageAccountsScreen(
+                                uiState = uiState,
+                                bottomDockPadding = dockClearance,
+                                onAddApp = viewModel::openAddAppDialog,
+                                onEditApp = viewModel::openEditAppDialog,
+                                onDeleteApp = viewModel::requestDeleteAppConfirmation,
+                                onAddAccount = { appId -> viewModel.openAddAccountDialog(appId) },
+                                onOpenAccount = viewModel::selectAccountTab,
+                                onEditAccount = viewModel::openEditAccountDialog,
+                                onHibernateAccount = viewModel::hibernateAccount,
+                                onWakeAccount = viewModel::wakeAccount,
+                                onLogoutAccount = viewModel::requestLogoutConfirmation,
+                                onDeleteAccount = viewModel::requestDeleteAccountConfirmation,
+                                onExportBackup = onExportBackup,
+                                onImportBackup = onImportBackup,
+                            )
+
+                            DockTab.STATUS -> StatusInfoScreen(
+                                uiState = uiState,
+                                bottomDockPadding = dockClearance,
+                                onToggleAppLock = viewModel::setAppLockEnabled,
+                                onLockNow = viewModel::lockNowIfEnabled,
+                                onToggleKeepAlive = onToggleKeepAlive,
+                                onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                                onToggleWebDarkMode = viewModel::setWebDarkModeEnabled,
+                                onToggleThirdPartyCookies = viewModel::setThirdPartyCookiesEnabled,
+                                onTestResetNotification = onTestResetNotification,
+                            )
+                        }
+                    }
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = NeuSurfaceElevated,
+                        contentColor = NeuTextPrimary,
+                        actionColor = NeuAccent,
+                        shape = RoundedCornerShape(14.dp),
                     )
                 }
+            }
+
+            val showDock = uiState.securityState.isAuthLoaded &&
+                !uiState.securityState.isLocked &&
+                !isImeVisible &&
+                !activeSessionFullscreen
+            if (showDock) {
+                FloatingDockBar(
+                    selectedTab = uiState.selectedTab,
+                    onTabSelected = viewModel::selectDockTab,
+                )
             }
         }
     }

@@ -1,24 +1,29 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
@@ -27,30 +32,38 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.security.DeviceAuthStatus
 import com.example.ui.MainUiState
 import com.example.ui.components.MultiProfileWarningCard
-import com.example.ui.components.NeuPressable
 import com.example.ui.components.neuRaisedSurface
 import com.example.ui.components.neuSunkenSurface
+import com.example.ui.components.rememberReduceMotion
 import com.example.ui.theme.MonoCaptionStyle
 import com.example.ui.theme.NeuAccent
-import com.example.ui.theme.NeuAccentContainer
 import com.example.ui.theme.NeuBase
 import com.example.ui.theme.NeuDanger
 import com.example.ui.theme.NeuOnAccent
@@ -73,15 +86,71 @@ fun StatusInfoScreen(
     onToggleFlagSecure: (Boolean) -> Unit,
     onToggleWebDarkMode: (Boolean) -> Unit,
     onToggleThirdPartyCookies: (Boolean) -> Unit,
+    onTestResetNotification: () -> Unit,
     modifier: Modifier = Modifier,
+) {
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotion()
+
+    BackHandler(enabled = showAbout) {
+        showAbout = false
+    }
+
+    Crossfade(
+        targetState = showAbout,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 180),
+        label = "settings_about_transition",
+        modifier = modifier.fillMaxSize(),
+    ) { isAboutVisible ->
+        if (isAboutVisible) {
+            AboutInfoContent(
+                uiState = uiState,
+                bottomDockPadding = bottomDockPadding,
+                onBack = { showAbout = false },
+            )
+        } else {
+            SettingsMainContent(
+                uiState = uiState,
+                bottomDockPadding = bottomDockPadding,
+                onToggleAppLock = onToggleAppLock,
+                onLockNow = onLockNow,
+                onToggleKeepAlive = onToggleKeepAlive,
+                onToggleFlagSecure = onToggleFlagSecure,
+                onToggleWebDarkMode = onToggleWebDarkMode,
+                onToggleThirdPartyCookies = onToggleThirdPartyCookies,
+                onTestResetNotification = onTestResetNotification,
+                onOpenAbout = { showAbout = true },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsMainContent(
+    uiState: MainUiState,
+    bottomDockPadding: Dp,
+    onToggleAppLock: (Boolean) -> Unit,
+    onLockNow: () -> Unit,
+    onToggleKeepAlive: (Boolean) -> Unit,
+    onToggleFlagSecure: (Boolean) -> Unit,
+    onToggleWebDarkMode: (Boolean) -> Unit,
+    onToggleThirdPartyCookies: (Boolean) -> Unit,
+    onTestResetNotification: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
     val snapshot = uiState.poolSnapshot
     val activeCount = snapshot.activeAccountIds.size
     val security = uiState.securityState
     val runtime = uiState.runtimeState
+    val authAvailable = security.authStatus == DeviceAuthStatus.AVAILABLE
+    val authHintRes = when (security.authStatus) {
+        DeviceAuthStatus.AVAILABLE -> null
+        DeviceAuthStatus.NOT_ENROLLED -> R.string.lock_status_not_enrolled
+        DeviceAuthStatus.UNAVAILABLE -> R.string.lock_status_unavailable
+    }
 
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(NeuBase)
             .testTag("status_screen_list"),
@@ -89,23 +158,17 @@ fun StatusInfoScreen(
             start = 16.dp,
             end = 16.dp,
             top = 12.dp,
-            bottom = bottomDockPadding + 16.dp,
+            bottom = bottomDockPadding + 28.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.status_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = NeuTextPrimary,
-                )
-                Text(
-                    text = stringResource(R.string.status_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NeuTextSecondary,
-                )
-            }
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = NeuTextPrimary,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+            )
         }
 
         if (uiState.isReady && !snapshot.isMultiProfileSupported) {
@@ -114,7 +177,192 @@ fun StatusInfoScreen(
             }
         }
 
-        item(key = "metrics") {
+        item(key = "group_security") {
+            SettingsGroupCard(title = stringResource(R.string.settings_group_security)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_app_lock_title),
+                    subtitle = stringResource(authHintRes ?: R.string.settings_app_lock_desc),
+                    subtitleColor = if (authAvailable) NeuTextSecondary else NeuWarning,
+                    checked = security.appLockEnabled,
+                    onCheckedChange = onToggleAppLock,
+                    testTag = "app_lock_switch",
+                )
+
+                if (security.appLockEnabled && authAvailable) {
+                    SettingsRowDivider()
+                    SettingsActionRow(
+                        title = stringResource(R.string.lock_now_action),
+                        subtitle = null,
+                        icon = Icons.Rounded.Lock,
+                        iconTint = NeuAccent,
+                        titleColor = NeuAccent,
+                        showChevron = false,
+                        onClick = onLockNow,
+                        testTag = "lock_now_button",
+                    )
+                }
+
+                SettingsRowDivider()
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_flag_secure_title),
+                    subtitle = stringResource(R.string.settings_flag_secure_desc),
+                    checked = security.flagSecureEnabled,
+                    onCheckedChange = onToggleFlagSecure,
+                    testTag = "flag_secure_switch",
+                )
+            }
+        }
+
+        item(key = "group_sessions") {
+            SettingsGroupCard(title = stringResource(R.string.settings_group_sessions)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_keep_alive_title),
+                    subtitle = if (runtime.isServiceRunning) {
+                        stringResource(R.string.settings_keep_alive_desc_running, activeCount)
+                    } else {
+                        stringResource(R.string.settings_keep_alive_desc)
+                    },
+                    subtitleColor = if (runtime.isServiceRunning) NeuSuccess else NeuTextSecondary,
+                    checked = runtime.keepAliveEnabled,
+                    onCheckedChange = onToggleKeepAlive,
+                    testTag = "keep_alive_switch",
+                )
+            }
+        }
+
+        item(key = "group_web") {
+            SettingsGroupCard(title = stringResource(R.string.settings_group_web)) {
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_web_dark_mode_title),
+                    subtitle = stringResource(R.string.settings_web_dark_mode_desc),
+                    checked = security.webDarkModeEnabled,
+                    onCheckedChange = onToggleWebDarkMode,
+                    testTag = "web_dark_mode_switch",
+                )
+                SettingsRowDivider()
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_third_party_cookies_title),
+                    subtitle = stringResource(R.string.settings_third_party_cookies_desc),
+                    checked = security.thirdPartyCookiesEnabled,
+                    onCheckedChange = onToggleThirdPartyCookies,
+                    testTag = "third_party_cookies_switch",
+                )
+            }
+        }
+
+        item(key = "group_other") {
+            SettingsGroupCard(title = stringResource(R.string.settings_group_other)) {
+                SettingsActionRow(
+                    title = stringResource(R.string.settings_test_notif_title),
+                    subtitle = stringResource(R.string.settings_test_notif_desc),
+                    icon = Icons.Outlined.NotificationsActive,
+                    onClick = onTestResetNotification,
+                    testTag = "muse_test_notif_button",
+                )
+                SettingsRowDivider()
+                SettingsActionRow(
+                    title = stringResource(R.string.settings_about_title),
+                    subtitle = stringResource(R.string.settings_about_desc),
+                    icon = Icons.Outlined.Info,
+                    showChevron = true,
+                    onClick = onOpenAbout,
+                    testTag = "settings_about_row",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutInfoContent(
+    uiState: MainUiState,
+    bottomDockPadding: Dp,
+    onBack: () -> Unit,
+) {
+    val snapshot = uiState.poolSnapshot
+    val activeCount = snapshot.activeAccountIds.size
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NeuBase)
+            .testTag("about_screen_list"),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = bottomDockPadding + 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "about_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("about_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = NeuTextPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_about_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = NeuTextPrimary,
+                )
+            }
+        }
+
+        item(key = "about_app_version") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .neuRaisedSurface(cornerRadius = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = NeuTextPrimary,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.about_version_format,
+                            BuildConfig.VERSION_NAME,
+                            BuildConfig.VERSION_CODE,
+                        ),
+                        style = MonoCaptionStyle,
+                        color = NeuAccent,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = NeuAccent,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
+        if (uiState.isReady && !snapshot.isMultiProfileSupported) {
+            item(key = "about_warning") {
+                MultiProfileWarningCard()
+            }
+        }
+
+        item(key = "about_metrics") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -122,6 +370,12 @@ fun StatusInfoScreen(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                Text(
+                    text = stringResource(R.string.about_status_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = NeuTextPrimary,
+                )
+
                 StatusMetricRow(
                     label = stringResource(R.string.status_multiprofile_label),
                     value = stringResource(
@@ -132,7 +386,7 @@ fun StatusInfoScreen(
                 )
 
                 StatusMetricRow(
-                    label = stringResource(R.string.status_engine_label),
+                    label = stringResource(R.string.about_webview_version_label),
                     value = snapshot.webViewVersion ?: stringResource(R.string.status_engine_unknown),
                     valueColor = NeuTextPrimary,
                     icon = Icons.Outlined.Info,
@@ -140,13 +394,12 @@ fun StatusInfoScreen(
                 )
 
                 StatusMetricRow(
-                    label = stringResource(R.string.status_active_tabs_label),
+                    label = stringResource(R.string.about_active_sessions_label),
                     value = stringResource(R.string.status_active_tabs_value, activeCount),
                     valueColor = NeuAccent,
                     icon = Icons.Outlined.Memory,
                 )
 
-                // Visual 4-slot memory meter
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -186,7 +439,7 @@ fun StatusInfoScreen(
             }
         }
 
-        item(key = "rules") {
+        item(key = "about_rules") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -216,260 +469,142 @@ fun StatusInfoScreen(
                 )
             }
         }
+    }
+}
 
-        item(key = "app_lock") {
-            val authAvailable = security.authStatus == DeviceAuthStatus.AVAILABLE
-            val statusTextRes = when (security.authStatus) {
-                DeviceAuthStatus.AVAILABLE -> R.string.lock_status_available
-                DeviceAuthStatus.NOT_ENROLLED -> R.string.lock_status_not_enrolled
-                DeviceAuthStatus.UNAVAILABLE -> R.string.lock_status_unavailable
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuRaisedSurface(cornerRadius = 20.dp)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Fingerprint,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.lock_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                    )
-                }
+@Composable
+private fun SettingsGroupCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = NeuAccent,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .neuRaisedSurface(cornerRadius = 18.dp),
+            content = content,
+        )
+    }
+}
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.lock_toggle_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = NeuTextPrimary,
-                        )
-                        Text(
-                            text = stringResource(R.string.lock_toggle_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NeuTextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = security.appLockEnabled,
-                        onCheckedChange = onToggleAppLock,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = NeuOnAccent,
-                            checkedTrackColor = NeuAccent,
-                            uncheckedThumbColor = NeuTextSecondary,
-                            uncheckedTrackColor = NeuSurfaceSunken,
-                            uncheckedBorderColor = NeuOutline,
-                        ),
-                        modifier = Modifier.testTag("app_lock_switch"),
-                    )
-                }
+@Composable
+private fun SettingsRowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = 1.dp,
+        color = NeuOutline.copy(alpha = 0.65f),
+    )
+}
 
-                Text(
-                    text = stringResource(statusTextRes),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (authAvailable) NeuSuccess else NeuWarning,
-                )
-
-                if (security.appLockEnabled && authAvailable) {
-                    NeuPressable(
-                        onClick = onLockNow,
-                        cornerRadius = 12.dp,
-                        fillColor = NeuAccentContainer,
-                        borderColor = NeuAccent.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("lock_now_button"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = NeuAccent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.lock_now_action),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NeuAccent,
-                            )
-                        }
-                    }
-                }
-            }
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    subtitleColor: Color = NeuTextSecondary,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = NeuTextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = subtitleColor,
+            )
         }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = NeuOnAccent,
+                checkedTrackColor = NeuAccent,
+                uncheckedThumbColor = NeuTextSecondary,
+                uncheckedTrackColor = NeuSurfaceSunken,
+                uncheckedBorderColor = NeuOutline,
+            ),
+            modifier = Modifier.testTag(testTag),
+        )
+    }
+}
 
-        item(key = "keep_alive_service") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuRaisedSurface(cornerRadius = 20.dp)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.NotificationsActive,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.fgs_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.fgs_toggle_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = NeuTextPrimary,
-                        )
-                        Text(
-                            text = stringResource(R.string.fgs_toggle_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NeuTextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = runtime.keepAliveEnabled,
-                        onCheckedChange = onToggleKeepAlive,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = NeuOnAccent,
-                            checkedTrackColor = NeuAccent,
-                            uncheckedThumbColor = NeuTextSecondary,
-                            uncheckedTrackColor = NeuSurfaceSunken,
-                            uncheckedBorderColor = NeuOutline,
-                        ),
-                        modifier = Modifier.testTag("keep_alive_switch"),
-                    )
-                }
-
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    subtitle: String?,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    iconTint: Color = NeuAccent,
+    titleColor: Color = NeuTextPrimary,
+    showChevron: Boolean = false,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = titleColor,
+            )
+            if (subtitle != null) {
                 Text(
-                    text = if (runtime.isServiceRunning) {
-                        stringResource(R.string.fgs_status_running, activeCount)
-                    } else {
-                        stringResource(R.string.fgs_status_stopped)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (runtime.isServiceRunning) NeuSuccess else NeuTextMuted,
-                )
-            }
-        }
-
-        item(key = "privacy_webview") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuRaisedSurface(cornerRadius = 20.dp)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Shield,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.privacy_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                    )
-                }
-
-                PrivacyToggleRow(
-                    title = stringResource(R.string.flag_secure_title),
-                    subtitle = stringResource(R.string.flag_secure_subtitle),
-                    checked = security.flagSecureEnabled,
-                    onCheckedChange = onToggleFlagSecure,
-                    testTag = "flag_secure_switch",
-                )
-
-                PrivacyToggleRow(
-                    title = stringResource(R.string.web_dark_mode_title),
-                    subtitle = stringResource(R.string.web_dark_mode_subtitle),
-                    checked = security.webDarkModeEnabled,
-                    onCheckedChange = onToggleWebDarkMode,
-                    testTag = "web_dark_mode_switch",
-                )
-
-                PrivacyToggleRow(
-                    title = stringResource(R.string.third_party_cookies_title),
-                    subtitle = stringResource(R.string.third_party_cookies_subtitle),
-                    checked = security.thirdPartyCookiesEnabled,
-                    onCheckedChange = onToggleThirdPartyCookies,
-                    testTag = "third_party_cookies_switch",
-                )
-            }
-        }
-
-        item(key = "stage") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuSunkenSurface(cornerRadius = 18.dp)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.status_roadmap_tahap4_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = NeuAccent,
-                )
-                Text(
-                    text = stringResource(R.string.status_roadmap_tahap4_body),
+                    text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = NeuTextSecondary,
                 )
             }
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = NeuTextMuted,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
@@ -478,7 +613,7 @@ fun StatusInfoScreen(
 private fun StatusMetricRow(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color,
+    valueColor: Color,
     icon: ImageVector,
     useMono: Boolean = false,
 ) {
@@ -570,50 +705,5 @@ private fun SecurityRuleRow(
                 color = NeuTextSecondary,
             )
         }
-    }
-}
-
-@Composable
-private fun PrivacyToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = NeuTextPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = NeuTextSecondary,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = NeuOnAccent,
-                checkedTrackColor = NeuAccent,
-                uncheckedThumbColor = NeuTextSecondary,
-                uncheckedTrackColor = NeuSurfaceSunken,
-                uncheckedBorderColor = NeuOutline,
-            ),
-            modifier = Modifier.testTag(testTag),
-        )
     }
 }

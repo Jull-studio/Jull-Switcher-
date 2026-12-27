@@ -55,7 +55,7 @@ jobs:
       - name: Upload APK package
         uses: actions/upload-artifact@v4
         with:
-          name: session-switcher-debug-apk
+          name: jull-switcher-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
@@ -66,3 +66,47 @@ jobs:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
+
+  release:
+    name: Create GitHub Release
+    needs: build-and-package
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jull-switcher-debug-apk
+          path: release-assets
+
+      - name: Rename APK for release
+        id: apk
+        run: |
+          SRC_APK="$(find release-assets -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          if [ -z "$SRC_APK" ]; then
+            echo "No APK file found in release-assets"
+            exit 1
+          fi
+          DEST_APK="release-assets/Jull-Switcher-build-${{ github.run_number }}.apk"
+          cp "$SRC_APK" "$DEST_APK"
+          echo "apk_path=$DEST_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="v1.0.0-build.${{ github.run_number }}"
+          APK_PATH="${{ steps.apk.outputs.apk_path }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "Jull Switcher Build #${{ github.run_number }}" \
+              --generate-notes
+          fi
+

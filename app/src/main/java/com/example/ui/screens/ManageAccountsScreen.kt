@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,19 +33,30 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,12 +75,13 @@ import com.example.ui.components.neuSunkenSurface
 import com.example.ui.components.parseAccountColor
 import com.example.ui.theme.MonoCaptionStyle
 import com.example.ui.theme.NeuAccent
-import com.example.ui.theme.NeuAccentContainer
 import com.example.ui.theme.NeuBase
 import com.example.ui.theme.NeuDanger
 import com.example.ui.theme.NeuOnAccent
+import com.example.ui.theme.NeuOutline
 import com.example.ui.theme.NeuShadow
 import com.example.ui.theme.NeuSuccess
+import com.example.ui.theme.NeuSurfaceElevated
 import com.example.ui.theme.NeuTextMuted
 import com.example.ui.theme.NeuTextPrimary
 import com.example.ui.theme.NeuTextSecondary
@@ -89,6 +104,9 @@ fun ManageAccountsScreen(
     onImportBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var backupMenuExpanded by remember { mutableStateOf(false) }
+    var collapsedAppIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -97,53 +115,98 @@ fun ManageAccountsScreen(
             start = 16.dp,
             end = 16.dp,
             top = 12.dp,
-            bottom = bottomDockPadding + 16.dp,
+            bottom = bottomDockPadding + 28.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.manage_title),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = NeuTextPrimary,
-                        )
-                        Text(
-                            text = stringResource(R.string.manage_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NeuTextSecondary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = onAddApp,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NeuAccent,
-                            contentColor = NeuOnAccent,
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("manage_add_app_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_add))
+                    Text(
+                        text = stringResource(R.string.manage_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = NeuTextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = onAddApp,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeuAccent,
+                                contentColor = NeuOnAccent,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("manage_add_app_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_add),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { backupMenuExpanded = true },
+                                modifier = Modifier.testTag("manage_backup_menu_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.backup_menu_desc),
+                                    tint = NeuTextPrimary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = backupMenuExpanded,
+                                onDismissRequest = { backupMenuExpanded = false },
+                                containerColor = NeuSurfaceElevated,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.backup_export_action), color = NeuTextPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FileUpload,
+                                            contentDescription = null,
+                                            tint = NeuAccent,
+                                        )
+                                    },
+                                    onClick = {
+                                        backupMenuExpanded = false
+                                        onExportBackup()
+                                    },
+                                    modifier = Modifier.testTag("backup_export_button"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.backup_import_action), color = NeuTextPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FileDownload,
+                                            contentDescription = null,
+                                            tint = NeuTextSecondary,
+                                        )
+                                    },
+                                    onClick = {
+                                        backupMenuExpanded = false
+                                        onImportBackup()
+                                    },
+                                    modifier = Modifier.testTag("backup_import_button"),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -158,8 +221,8 @@ fun ManageAccountsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .neuRaisedSurface(cornerRadius = 22.dp)
-                        .padding(28.dp),
+                        .neuRaisedSurface(cornerRadius = 20.dp)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -167,11 +230,11 @@ fun ManageAccountsScreen(
                         imageVector = Icons.Outlined.Apps,
                         contentDescription = null,
                         tint = NeuAccent,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(36.dp),
                     )
                     Text(
                         text = stringResource(R.string.manage_no_apps_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = NeuTextPrimary,
                         textAlign = TextAlign.Center,
                     )
@@ -187,7 +250,7 @@ fun ManageAccountsScreen(
                             containerColor = NeuAccent,
                             contentColor = NeuOnAccent,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("empty_add_app_button"),
@@ -204,8 +267,17 @@ fun ManageAccountsScreen(
             }
         } else {
             items(uiState.appsWithAccounts, key = { it.app.id }) { group ->
+                val isExpanded = !collapsedAppIds.contains(group.app.id)
                 WebAppGroupCard(
                     group = group,
+                    isExpanded = isExpanded,
+                    onToggleExpand = {
+                        collapsedAppIds = if (isExpanded) {
+                            collapsedAppIds + group.app.id
+                        } else {
+                            collapsedAppIds - group.app.id
+                        }
+                    },
                     activeInMemoryIds = uiState.poolSnapshot.activeAccountIds,
                     hibernatedIds = uiState.runtimeState.hibernatedAccountIds,
                     onEditApp = { onEditApp(group.app) },
@@ -228,95 +300,14 @@ fun ManageAccountsScreen(
                 )
             }
         }
-
-        item(key = "backup_restore_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuRaisedSurface(cornerRadius = 20.dp)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.backup_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_section_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NeuTextSecondary,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    NeuPressable(
-                        onClick = onExportBackup,
-                        cornerRadius = 12.dp,
-                        fillColor = NeuAccentContainer,
-                        borderColor = NeuAccent.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_export_button"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FileUpload,
-                                contentDescription = null,
-                                tint = NeuAccent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.backup_export_action),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NeuAccent,
-                            )
-                        }
-                    }
-
-                    NeuPressable(
-                        onClick = onImportBackup,
-                        cornerRadius = 12.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_import_button"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FileDownload,
-                                contentDescription = null,
-                                tint = NeuTextPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.backup_import_action),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NeuTextPrimary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun WebAppGroupCard(
     group: AppWithAccounts,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
     activeInMemoryIds: Set<Long>,
     hibernatedIds: Set<Long>,
     onEditApp: () -> Unit,
@@ -329,31 +320,39 @@ private fun WebAppGroupCard(
     onLogoutAccount: (AccountEntity) -> Unit,
     onDeleteAccount: (AccountEntity) -> Unit,
 ) {
+    var appMenuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .neuRaisedSurface(cornerRadius = 20.dp)
-            .padding(16.dp)
+            .neuRaisedSurface(cornerRadius = 18.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("app_card_${group.app.id}"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // App header
+        // Collapsible app header
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 4.dp)
+                .testTag("app_header_${group.app.id}"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .neuSunkenSurface(cornerRadius = 12.dp),
+                    .size(36.dp)
+                    .neuSunkenSurface(cornerRadius = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Language,
                     contentDescription = null,
                     tint = NeuAccent,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
 
@@ -366,7 +365,9 @@ private fun WebAppGroupCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = UrlValidator.extractHost(group.app.url).ifBlank { group.app.url },
+                    text = "${UrlValidator.extractHost(group.app.url).ifBlank { group.app.url }} • ${
+                        stringResource(R.string.manage_account_count_format, group.accounts.size)
+                    }",
                     style = MonoCaptionStyle,
                     color = NeuTextMuted,
                     maxLines = 1,
@@ -375,100 +376,115 @@ private fun WebAppGroupCard(
             }
 
             IconButton(
-                onClick = onEditApp,
-                modifier = Modifier.testTag("edit_app_${group.app.id}"),
+                onClick = onAddAccount,
+                modifier = Modifier.testTag("add_account_for_app_${group.app.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = stringResource(R.string.action_edit),
-                    tint = NeuTextSecondary,
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.manage_add_account),
+                    tint = NeuAccent,
                     modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(
-                onClick = onDeleteApp,
-                modifier = Modifier.testTag("delete_app_${group.app.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = stringResource(R.string.action_delete),
-                    tint = NeuDanger,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
 
-        // Accounts list
-        if (group.accounts.isEmpty()) {
-            Text(
-                text = stringResource(R.string.manage_no_accounts_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = NeuTextMuted,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuSunkenSurface(cornerRadius = 12.dp)
-                    .padding(14.dp),
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                group.accounts.forEach { account ->
-                    AccountRowItem(
-                        account = account,
-                        isActiveInMemory = activeInMemoryIds.contains(account.id),
-                        isHibernated = hibernatedIds.contains(account.id),
-                        onOpen = { onOpenAccount(account.id) },
-                        onEdit = { onEditAccount(account) },
-                        onHibernate = { onHibernateAccount(account) },
-                        onWake = { onWakeAccount(account) },
-                        onLogout = { onLogoutAccount(account) },
-                        onDelete = { onDeleteAccount(account) },
+            Box {
+                IconButton(
+                    onClick = { appMenuExpanded = true },
+                    modifier = Modifier.testTag("app_menu_${group.app.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = group.app.name,
+                        tint = NeuTextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = appMenuExpanded,
+                    onDismissRequest = { appMenuExpanded = false },
+                    containerColor = NeuSurfaceElevated,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_edit), color = NeuTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = null,
+                                tint = NeuTextSecondary,
+                            )
+                        },
+                        onClick = {
+                            appMenuExpanded = false
+                            onEditApp()
+                        },
+                        modifier = Modifier.testTag("edit_app_${group.app.id}"),
+                    )
+                    HorizontalDivider(color = NeuOutline)
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_delete), color = NeuDanger) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = NeuDanger,
+                            )
+                        },
+                        onClick = {
+                            appMenuExpanded = false
+                            onDeleteApp()
+                        },
+                        modifier = Modifier.testTag("delete_app_${group.app.id}"),
                     )
                 }
             }
+
+            Icon(
+                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = stringResource(
+                    if (isExpanded) R.string.manage_collapse_desc else R.string.manage_expand_desc,
+                ),
+                tint = NeuTextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(NeuShadow.copy(alpha = 0.7f)),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = fadeIn(),
+            exit = fadeOut(),
         ) {
-            Text(
-                text = stringResource(R.string.manage_account_count_format, group.accounts.size),
-                style = MaterialTheme.typography.labelMedium,
-                color = NeuTextSecondary,
-            )
-            NeuPressable(
-                onClick = onAddAccount,
-                cornerRadius = 12.dp,
-                fillColor = NeuAccentContainer,
-                borderColor = NeuAccent.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("add_account_for_app_${group.app.id}"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(NeuShadow.copy(alpha = 0.65f)),
+                )
+
+                if (group.accounts.isEmpty()) {
                     Text(
-                        text = stringResource(R.string.manage_add_account),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NeuAccent,
+                        text = stringResource(R.string.manage_no_accounts_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NeuTextMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neuSunkenSurface(cornerRadius = 12.dp)
+                            .padding(12.dp),
                     )
+                } else {
+                    group.accounts.forEach { account ->
+                        AccountRowItem(
+                            account = account,
+                            isActiveInMemory = activeInMemoryIds.contains(account.id),
+                            isHibernated = hibernatedIds.contains(account.id),
+                            onOpen = { onOpenAccount(account.id) },
+                            onEdit = { onEditAccount(account) },
+                            onHibernate = { onHibernateAccount(account) },
+                            onWake = { onWakeAccount(account) },
+                            onLogout = { onLogoutAccount(account) },
+                            onDelete = { onDeleteAccount(account) },
+                        )
+                    }
                 }
             }
         }
@@ -488,173 +504,191 @@ private fun AccountRowItem(
     onDelete: () -> Unit,
 ) {
     val accountColor = parseAccountColor(account.colorHex)
+    var menuExpanded by remember { mutableStateOf(false) }
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .neuSunkenSurface(cornerRadius = 14.dp)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
             .testTag("account_row_${account.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(accountColor),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(accountColor),
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = account.displayName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = NeuTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (account.label.isNotBlank()) {
                     Text(
-                        text = account.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NeuTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (account.label.isNotBlank()) {
-                        Text(
-                            text = account.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accountColor,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(accountColor.copy(alpha = 0.16f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            when {
-                                isHibernated -> R.string.status_hibernated
-                                isActiveInMemory -> R.string.manage_account_active_now
-                                else -> R.string.manage_account_saved
-                            },
-                        ),
+                        text = account.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = when {
-                            isHibernated -> NeuTextMuted
-                            isActiveInMemory -> NeuSuccess
-                            else -> NeuTextMuted
-                        },
-                    )
-                    Text(
-                        text = "•",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NeuTextMuted,
-                    )
-                    Text(
-                        text = account.profileName.takeLast(8),
-                        style = MonoCaptionStyle,
-                        color = NeuTextMuted,
+                        color = accountColor,
                         maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accountColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
-            NeuPressable(
-                onClick = onOpen,
-                cornerRadius = 10.dp,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .padding(end = 6.dp)
-                    .testTag("open_account_${account.id}"),
+            Text(
+                text = stringResource(
+                    when {
+                        isHibernated -> R.string.account_status_sleep
+                        isActiveInMemory -> R.string.account_status_active
+                        else -> R.string.account_status_saved
+                    },
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (!isHibernated && isActiveInMemory) NeuSuccess else NeuTextMuted,
+                maxLines = 1,
+            )
+        }
+
+        NeuPressable(
+            onClick = onOpen,
+            cornerRadius = 10.dp,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("open_account_${account.id}"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = NeuAccent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.action_open),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NeuAccent,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = NeuAccent,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = stringResource(R.string.action_open),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NeuAccent,
+                )
             }
         }
 
-        // Secondary action row with generous 48dp touch targets
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isHibernated) {
-                IconButton(
-                    onClick = onWake,
-                    modifier = Modifier.testTag("wake_account_${account.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.action_wake),
-                        tint = NeuSuccess,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            } else {
-                IconButton(
-                    onClick = onHibernate,
-                    modifier = Modifier.testTag("hibernate_account_${account.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Bedtime,
-                        contentDescription = stringResource(R.string.action_hibernate),
-                        tint = NeuTextSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
+        Box {
             IconButton(
-                onClick = onEdit,
-                modifier = Modifier.testTag("edit_account_${account.id}"),
+                onClick = { menuExpanded = true },
+                modifier = Modifier.testTag("account_menu_${account.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = stringResource(R.string.action_edit),
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = account.displayName,
                     tint = NeuTextSecondary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(
-                onClick = onLogout,
-                modifier = Modifier.testTag("logout_account_${account.id}"),
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = NeuSurfaceElevated,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = stringResource(R.string.action_logout),
-                    tint = NeuTextSecondary,
-                    modifier = Modifier.size(18.dp),
+                if (isHibernated) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_wake), color = NeuTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = NeuSuccess,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onWake()
+                        },
+                        modifier = Modifier.testTag("wake_account_${account.id}"),
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_hibernate), color = NeuTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Bedtime,
+                                contentDescription = null,
+                                tint = NeuTextSecondary,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onHibernate()
+                        },
+                        modifier = Modifier.testTag("hibernate_account_${account.id}"),
+                    )
+                }
+
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_edit), color = NeuTextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = NeuTextSecondary,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onEdit()
+                    },
+                    modifier = Modifier.testTag("edit_account_${account.id}"),
                 )
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.testTag("delete_account_${account.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = stringResource(R.string.action_delete),
-                    tint = NeuDanger,
-                    modifier = Modifier.size(18.dp),
+
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_logout_short), color = NeuTextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            tint = NeuTextSecondary,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onLogout()
+                    },
+                    modifier = Modifier.testTag("logout_account_${account.id}"),
+                )
+
+                HorizontalDivider(color = NeuOutline)
+
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_delete), color = NeuDanger) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = NeuDanger,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                    modifier = Modifier.testTag("delete_account_${account.id}"),
                 )
             }
         }

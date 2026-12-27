@@ -94,17 +94,20 @@ fun AccountWebViewPane(
     onWake: (AccountSessionItem) -> Unit,
     onReload: (AccountSessionItem) -> Unit,
     modifier: Modifier = Modifier,
+    showTopIndicators: Boolean = true,
 ) {
     val accountColor = parseAccountColor(session.account.colorHex)
 
     Column(modifier = modifier.background(NeuBase)) {
-        // Thin colored stripe marking which isolated account owns this pane.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .background(accountColor),
-        )
+        if (showTopIndicators) {
+            // Thin colored stripe marking which isolated account owns this pane.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accountColor),
+            )
+        }
 
         if (showCompactHeader) {
             Row(
@@ -159,7 +162,7 @@ fun AccountWebViewPane(
             }
         }
 
-        if (!isHibernated && pageState.isLoading) {
+        if (showTopIndicators && !isHibernated && pageState.isLoading) {
             LinearProgressIndicator(
                 progress = { (pageState.progress.coerceIn(5, 100)) / 100f },
                 color = accountColor,
