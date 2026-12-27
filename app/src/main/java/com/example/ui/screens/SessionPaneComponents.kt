@@ -48,7 +48,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -338,7 +337,7 @@ fun SharedContentBanner(
     onDismiss: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
-    val context = LocalContext.current
+    val shareCopiedMessage = stringResource(R.string.msg_share_copied)
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val extractedUrl = banner.text?.let { UrlValidator.extractFirstHttpsUrl(it) }
@@ -392,7 +391,7 @@ fun SharedContentBanner(
                 NeuPressable(
                     onClick = {
                         clipboard.setText(AnnotatedString(banner.text))
-                        onNotify(context.getString(R.string.msg_share_copied))
+                        onNotify(shareCopiedMessage)
                     },
                     cornerRadius = 10.dp,
                     modifier = Modifier

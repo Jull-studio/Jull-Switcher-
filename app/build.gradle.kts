@@ -121,6 +121,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.androidx.webkit)
   implementation(libs.androidx.biometric)
+  implementation(libs.androidx.fragment)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

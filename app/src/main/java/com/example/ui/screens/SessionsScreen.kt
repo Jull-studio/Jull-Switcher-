@@ -75,7 +75,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -1228,7 +1227,7 @@ private fun LoginLinkPasteBar(
     onClose: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
-    val context = LocalContext.current
+    val clipboardEmptyMessage = stringResource(R.string.login_link_clipboard_empty)
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var linkText by remember { mutableStateOf("") }
@@ -1313,7 +1312,7 @@ private fun LoginLinkPasteBar(
                         linkText = clip
                         errorRes = null
                     } else {
-                        onNotify(context.getString(R.string.login_link_clipboard_empty))
+                        onNotify(clipboardEmptyMessage)
                     }
                 },
                 cornerRadius = 12.dp,
