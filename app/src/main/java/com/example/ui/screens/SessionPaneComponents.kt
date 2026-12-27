@@ -732,3 +732,129 @@ fun MuseUsageStrip(
         }
     }
 }
+
+@Composable
+fun PopupLoginOverlay(
+    popupState: com.example.webview.PopupSessionState,
+    accountColor: Color,
+    webView: WebView?,
+    onBack: () -> Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val host = UrlValidator.extractHost(popupState.currentUrl)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(NeuBase)
+            .testTag("popup_login_overlay"),
+    ) {
+        // Account color stripe reinforces that popup uses the exact same isolated profile.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(accountColor),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NeuSurfaceElevated)
+                .border(width = 1.dp, color = NeuOutline)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = { if (!onBack()) onClose() },
+                modifier = Modifier.testTag("popup_close_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.popup_close_desc),
+                    tint = NeuTextPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = popupState.pageTitle.ifBlank { stringResource(R.string.popup_login_title) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = NeuTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = host.ifBlank { stringResource(R.string.sessions_isolated_badge) },
+                    style = MonoCaptionStyle,
+                    color = NeuTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = stringResource(R.string.action_close),
+                style = MaterialTheme.typography.labelMedium,
+                color = NeuAccent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
+                    .testTag("popup_close_text_button"),
+            )
+        }
+
+        if (popupState.isLoading) {
+            LinearProgressIndicator(
+                progress = { (popupState.progress.coerceIn(5, 100)) / 100f },
+                color = accountColor,
+                trackColor = NeuSurfaceSunken,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+            )
+        }
+
+        if (webView != null) {
+            key(webView.hashCode()) {
+                AndroidView(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("popup_webview_container"),
+                    factory = { context ->
+                        FrameLayout(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            addView(
+                                webView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                    update = { container ->
+                        if (webView.parent !== container) {
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            container.removeAllViews()
+                            container.addView(
+                                webView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+

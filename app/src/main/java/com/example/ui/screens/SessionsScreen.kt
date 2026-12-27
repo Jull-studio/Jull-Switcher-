@@ -126,22 +126,35 @@ fun SessionsScreen(
     onCheckMuseUsage: (AccountSessionItem) -> Unit,
     onReadMuseUsage: (AccountSessionItem) -> Unit,
     onDismissMuseGuide: () -> Unit,
+    onGetPopupWebView: (Long) -> WebView?,
+    onPopupBack: () -> Boolean,
+    onClosePopup: () -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeSession = uiState.activeSession
     val activePageState = activeSession?.let { uiState.poolSnapshot.pageStates[it.account.id] }
+    val popupState = uiState.poolSnapshot.popupState
     var showLoginLinkBar by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = activeSession != null && activePageState?.canGoBack == true) {
+    BackHandler(enabled = popupState != null) {
+        if (!onPopupBack()) onClosePopup()
+    }
+
+    BackHandler(enabled = popupState == null && activeSession != null && activePageState?.canGoBack == true) {
         activeSession?.let(onBack)
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(NeuBase),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(NeuBase),
+        ) {
         TopSessionsHeader(
             activeCount = uiState.poolSnapshot.activeAccountIds.size,
             isMultiProfileSupported = uiState.poolSnapshot.isMultiProfileSupported,
@@ -370,6 +383,22 @@ fun SessionsScreen(
                     )
                 }
             }
+        }
+    }
+
+        if (popupState != null) {
+            val ownerSession = uiState.sessionItems.firstOrNull { it.account.id == popupState.accountId }
+            val popupColor = ownerSession?.let { parseAccountColor(it.account.colorHex) } ?: NeuAccent
+            PopupLoginOverlay(
+                popupState = popupState,
+                accountColor = popupColor,
+                webView = onGetPopupWebView(popupState.accountId),
+                onBack = onPopupBack,
+                onClose = onClosePopup,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = bottomDockPadding),
+            )
         }
     }
 }

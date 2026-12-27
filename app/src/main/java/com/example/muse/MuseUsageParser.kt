@@ -1,11 +1,12 @@
 package com.example.muse
 
-import android.net.Uri
 import com.example.data.WebAppEntity
+import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class MuseUsageResult(
     val usedPercent: Int?,
@@ -16,28 +17,49 @@ data class MuseUsageResult(
 )
 
 /**
- * Strictly local parser for muse.ai page text (from WebView evaluateJavascript).
- * Never guesses: any metric not explicitly present in the text returns null so the UI
- * displays "Tidak terbaca". No data ever leaves the device.
+ * Strictly local parser for muse.ai Usage panel/dialog text (from WebView evaluateJavascript).
+ * Never reads arbitrary full-page text as a fallback and never guesses: any metric not explicitly
+ * present returns null so the UI displays "Tidak terbaca". No data ever leaves the device.
  */
 object MuseUsageParser {
 
-    fun isMuseApp(app: WebAppEntity): Boolean {
-        val host = runCatching { Uri.parse(app.url).host.orEmpty().lowercase(Locale.ROOT) }
-            .getOrDefault("")
-            .removePrefix("www.")
-        return host == "muse.ai" || host.endsWith(".muse.ai")
-    }
+    fun isMuseApp(app: WebAppEntity): Boolean = isMusePageUrl(app.url)
 
     fun isMusePageUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase(Locale.ROOT) }
-            .getOrDefault("")
+        val host = runCatching {
+            URI(url.trim()).host.orEmpty().lowercase(Locale.ROOT)
+        }.getOrDefault("")
             .removePrefix("www.")
         return host == "muse.ai" || host.endsWith(".muse.ai")
     }
 
-    fun parse(rawText: String, nowMs: Long = System.currentTimeMillis()): MuseUsageResult {
+    /**
+     * Parses text extracted exclusively from a Usage panel or dialog.
+     * Returns all-null metrics if the panel was not found (blank or null).
+     */
+    fun parsePanelText(
+        panelText: String?,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): MuseUsageResult {
+        if (panelText.isNullOrBlank()) {
+            return MuseUsageResult(
+                usedPercent = null,
+                resetText = null,
+                resetEpochMs = null,
+                remainingTokens = null,
+                checkedAtMs = nowMs,
+            )
+        }
+        return parse(panelText, nowMs, timeZone)
+    }
+
+    fun parse(
+        rawText: String,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): MuseUsageResult {
         val text = rawText.replace("\r\n", "\n").trim()
         if (text.isEmpty()) {
             return MuseUsageResult(
@@ -51,7 +73,7 @@ object MuseUsageParser {
 
         val usedPercent = parseUsedPercent(text)
         val remainingTokens = parseRemainingTokens(text)
-        val (resetText, resetEpochMs) = parseResetInfo(text, nowMs)
+        val (resetText, resetEpochMs) = parseResetInfo(text, nowMs, timeZone)
 
         return MuseUsageResult(
             usedPercent = usedPercent,
@@ -64,11 +86,17 @@ object MuseUsageParser {
 
     private fun parseUsedPercent(text: String): Int? {
         // Explicit patterns like "42% used", "42% terpakai", "75% of limit"
-        val p1 = Regex("""\b(\d{1,3})\s*%\s*(?:used|terpakai|of\s+(?:your\s+)?(?:limit|quota)|kuota|usage)\b""", RegexOption.IGNORE_CASE)
+        val p1 = Regex(
+            """\b(\d{1,3})\s*%\s*(?:used|terpakai|of\s+(?:your\s+)?(?:limit|quota)|kuota|usage)\b""",
+            RegexOption.IGNORE_CASE,
+        )
         p1.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
 
         // Explicit patterns like "Usage: 42%", "Used 65%", "Terpakai: 80%"
-        val p2 = Regex("""\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(\d{1,3})\s*%""", RegexOption.IGNORE_CASE)
+        val p2 = Regex(
+            """\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(\d{1,3})\s*%""",
+            RegexOption.IGNORE_CASE,
+        )
         p2.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
 
         return null
@@ -92,7 +120,7 @@ object MuseUsageParser {
         return null
     }
 
-    private fun parseResetInfo(text: String, nowMs: Long): Pair<String?, Long?> {
+    private fun parseResetInfo(text: String, nowMs: Long, timeZone: TimeZone): Pair<String?, Long?> {
         // Grab explicit line/segment containing reset keywords.
         val lineRegex = Regex(
             """\b(?:resets?\s+(?:on|at|in)|reset(?:s|ting)?|tanggal\s+reset|di-?reset)\b[^\n]{0,56}""",
@@ -119,14 +147,19 @@ object MuseUsageParser {
             }
         }
 
-        // 2) ISO date: yyyy-MM-dd
+        // 2) Weekday + time format: "Thu 9:00 AM", "Thursday 9:00 PM", "Kam 09:00", "Mon 21:30"
+        parseNextWeekdayTime(match, nowMs, timeZone)?.let { (label, epoch) ->
+            return label to epoch
+        }
+
+        // 3) ISO date: yyyy-MM-dd
         val isoRegex = Regex("""\b(\d{4})-(\d{2})-(\d{2})\b""")
         isoRegex.find(match)?.let { m ->
-            val parsed = parseDateWithFormats(m.value, listOf("yyyy-MM-dd"), nowMs)
+            val parsed = parseDateWithFormats(m.value, listOf("yyyy-MM-dd"), nowMs, timeZone)
             if (parsed != null) return m.value to parsed
         }
 
-        // 3) English/Indonesian named month formats: "Jan 15, 2027", "15 Jan 2027", "15 Januari"
+        // 4) English/Indonesian named month formats: "Jan 15, 2027", "15 Jan 2027", "15 Januari"
         val namedDateFormats = listOf(
             "MMM d, yyyy",
             "MMMM d, yyyy",
@@ -141,14 +174,14 @@ object MuseUsageParser {
             """\b(?:[A-Za-z]{3,12}\s+\d{1,2}(?:,\s*\d{4})?|\d{1,2}\s+[A-Za-z]{3,12}(?:\s+\d{4})?)\b""",
         )
         for (candidate in dateSubstringRegex.findAll(match)) {
-            val epoch = parseDateWithFormats(candidate.value, namedDateFormats, nowMs)
+            val epoch = parseDateWithFormats(candidate.value, namedDateFormats, nowMs, timeZone)
             if (epoch != null) return candidate.value to epoch
         }
 
-        // 4) Numeric slash date: dd/MM/yyyy or MM/dd/yyyy (prefer only 4-digit year to avoid ambiguity)
+        // 5) Numeric slash date: dd/MM/yyyy (prefer only 4-digit year to avoid ambiguity)
         val slashRegex = Regex("""\b(\d{1,2}/\d{1,2}/\d{4})\b""")
         slashRegex.find(match)?.let { m ->
-            val parsed = parseDateWithFormats(m.value, listOf("dd/MM/yyyy"), nowMs)
+            val parsed = parseDateWithFormats(m.value, listOf("dd/MM/yyyy"), nowMs, timeZone)
             if (parsed != null) return m.value to parsed
         }
 
@@ -156,18 +189,92 @@ object MuseUsageParser {
         return match to null
     }
 
-    private fun parseDateWithFormats(value: String, patterns: List<String>, nowMs: Long): Long? {
+    private fun parseNextWeekdayTime(
+        segment: String,
+        nowMs: Long,
+        timeZone: TimeZone,
+    ): Pair<String, Long>? {
+        val weekdayRegex = Regex(
+            """\b(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|sen(?:in)?|sel(?:asa)?|rab(?:u)?|kam(?:is)?|jum(?:at)?|sab(?:tu)?|min(?:ggu)?)\b[,\s]+(?:at\s+|pukul\s+)?(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        val found = weekdayRegex.find(segment) ?: return null
+        val dayToken = found.groupValues[1].lowercase(Locale.ROOT)
+        val rawHour = found.groupValues[2].toIntOrNull() ?: return null
+        val minuteStr = found.groupValues[3]
+        val amPm = found.groupValues[4].uppercase(Locale.ROOT)
+
+        // Require either ":MM" or "AM/PM" so plain words like "Thu 2" aren't mistaken for times.
+        if (minuteStr.isEmpty() && amPm.isEmpty()) return null
+        val minute = if (minuteStr.isEmpty()) 0 else minuteStr.toIntOrNull() ?: return null
+        if (minute !in 0..59) return null
+
+        val dayOfWeek = mapDayOfWeek(dayToken) ?: return null
+        val hour24 = when {
+            amPm == "AM" -> {
+                if (rawHour !in 1..12) return null
+                if (rawHour == 12) 0 else rawHour
+            }
+            amPm == "PM" -> {
+                if (rawHour !in 1..12) return null
+                if (rawHour == 12) 12 else rawHour + 12
+            }
+            else -> {
+                if (rawHour !in 0..23) return null
+                rawHour
+            }
+        }
+
+        val cal = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            set(Calendar.DAY_OF_WEEK, dayOfWeek)
+            set(Calendar.HOUR_OF_DAY, hour24)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        // Normalize to the strictly nearest future occurrence (next 1..7 days).
+        while (cal.timeInMillis <= nowMs) {
+            cal.add(Calendar.DAY_OF_YEAR, 7)
+        }
+        while (cal.timeInMillis - 7L * 86_400_000L > nowMs) {
+            cal.add(Calendar.DAY_OF_YEAR, -7)
+        }
+
+        return found.value.trim() to cal.timeInMillis
+    }
+
+    private fun mapDayOfWeek(token: String): Int? = when {
+        token.startsWith("mon") || token.startsWith("sen") -> Calendar.MONDAY
+        token.startsWith("tue") || token.startsWith("sel") -> Calendar.TUESDAY
+        token.startsWith("wed") || token.startsWith("rab") -> Calendar.WEDNESDAY
+        token.startsWith("thu") || token.startsWith("kam") -> Calendar.THURSDAY
+        token.startsWith("fri") || token.startsWith("jum") -> Calendar.FRIDAY
+        token.startsWith("sat") || token.startsWith("sab") -> Calendar.SATURDAY
+        token.startsWith("sun") || token.startsWith("min") -> Calendar.SUNDAY
+        else -> null
+    }
+
+    private fun parseDateWithFormats(
+        value: String,
+        patterns: List<String>,
+        nowMs: Long,
+        timeZone: TimeZone,
+    ): Long? {
         val locales = listOf(Locale.US, Locale.forLanguageTag("id-ID"))
         for (pattern in patterns) {
             for (locale in locales) {
                 val parsed = runCatching {
-                    val sdf = SimpleDateFormat(pattern, locale).apply { isLenient = false }
+                    val sdf = SimpleDateFormat(pattern, locale).apply {
+                        isLenient = false
+                        this.timeZone = timeZone
+                    }
                     sdf.parse(value)
                 }.getOrNull() ?: continue
 
-                val cal = Calendar.getInstance().apply { time = parsed }
+                val cal = Calendar.getInstance(timeZone).apply { time = parsed }
                 if (!pattern.contains("yyyy")) {
-                    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+                    val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
                     cal.set(Calendar.YEAR, nowCal.get(Calendar.YEAR))
                     // If month/day already passed this year, it refers to next year's reset.
                     if (cal.timeInMillis < nowMs - 86_400_000L) {

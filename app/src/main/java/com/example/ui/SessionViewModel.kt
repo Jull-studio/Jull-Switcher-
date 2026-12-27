@@ -146,7 +146,12 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     private val _activeShareBanner = MutableStateFlow<ActiveShareBanner?>(null)
     private val _museGuideState = MutableStateFlow<MuseGuideState?>(null)
 
-    private var stagedUploadUris: List<Uri>? = null
+    private data class StagedUpload(
+        val accountId: Long,
+        val uris: List<Uri>,
+    )
+
+    private var stagedUpload: StagedUpload? = null
 
     private val _securityState = MutableStateFlow(
         SecurityUiState(authStatus = AppLockHelper.checkStatus(application)),
@@ -234,9 +239,16 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        webViewManager.isAccountActive = { accountId ->
+            uiState.value.activeSession?.account?.id == accountId ||
+                uiState.value.secondarySession?.account?.id == accountId
+        }
+
         webViewManager.onDownloadEvent = { event ->
             val msg = when (event) {
                 is DownloadEvent.Started -> app.getString(R.string.msg_download_started, event.fileName)
+                is DownloadEvent.Saved -> app.getString(R.string.msg_download_saved, event.fileName)
+                DownloadEvent.BlobTooLarge -> app.getString(R.string.msg_download_blob_too_large)
                 DownloadEvent.Unsupported -> app.getString(R.string.msg_download_unsupported)
                 is DownloadEvent.Failed -> app.getString(R.string.msg_download_failed, event.fileName)
             }
@@ -347,21 +359,29 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             text = payload.text,
             fileUris = payload.fileUris,
         )
-        if (payload.fileUris.isNotEmpty()) {
-            stagedUploadUris = payload.fileUris
+        stagedUpload = if (payload.fileUris.isNotEmpty()) {
             emitMessage(app.getString(R.string.msg_share_files_attached))
+            StagedUpload(accountId = target.account.id, uris = payload.fileUris)
+        } else {
+            null
         }
     }
 
     fun dismissShareBanner() {
         _activeShareBanner.value = null
-        stagedUploadUris = null
+        stagedUpload = null
     }
 
-    fun consumeStagedUploadUris(): Array<Uri>? {
-        val uris = stagedUploadUris ?: return null
-        stagedUploadUris = null
-        return if (uris.isNotEmpty()) uris.toTypedArray() else null
+    /**
+     * Returns staged share-intent files ONLY if the calling WebView belongs to the exact
+     * target account chosen by the user. Leaves staged files intact for the target account
+     * if another account's WebView triggers onShowFileChooser.
+     */
+    fun consumeStagedUploadUris(callerAccountId: Long): Array<Uri>? {
+        val current = stagedUpload ?: return null
+        if (current.accountId != callerAccountId) return null
+        stagedUpload = null
+        return if (current.uris.isNotEmpty()) current.uris.toTypedArray() else null
     }
 
     fun buildBackupExportJson(): Triple<String, Int, Int> {
@@ -489,6 +509,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     fun confirmLogout(item: AccountSessionItem) {
         _dialogState.value = AppDialogState.None
         _hibernatedIds.value = _hibernatedIds.value - item.account.id
+        clearStagedShareIfMatches(item.account.id)
         MuseResetReminderWorker.cancel(app, item.account.id)
         viewModelScope.launch {
             repository.updateAccountLastUrl(item.account.id, null)
@@ -520,6 +541,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     fun confirmDeleteAccount(item: AccountSessionItem) {
         _dialogState.value = AppDialogState.None
         _hibernatedIds.value = _hibernatedIds.value - item.account.id
+        clearStagedShareIfMatches(item.account.id)
         MuseResetReminderWorker.cancel(app, item.account.id)
         viewModelScope.launch {
             val result = webViewManager.clearAndDeleteProfile(
@@ -547,6 +569,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             val accounts = repository.getAccountsForApp(group.app.id)
             for (account in accounts) {
                 _hibernatedIds.value = _hibernatedIds.value - account.id
+                clearStagedShareIfMatches(account.id)
                 MuseResetReminderWorker.cancel(app, account.id)
                 webViewManager.clearAndDeleteProfile(
                     accountId = account.id,
@@ -610,7 +633,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 emitMessage(app.getString(R.string.muse_msg_wrong_domain))
                 return@readMusePageText
             }
-            val parsed = MuseUsageParser.parse(rawText.orEmpty())
+            val parsed = MuseUsageParser.parsePanelText(rawText)
             val reminderScheduled = if (parsed.resetEpochMs != null) {
                 MuseResetReminderWorker.schedule(
                     context = app,
@@ -749,6 +772,23 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun getPopupWebView(accountId: Long): WebView? = webViewManager.getPopupWebView(accountId)
+
+    fun goBackInPopup(): Boolean = webViewManager.goBackInPopup()
+
+    fun closePopup() = webViewManager.closePopup()
+
+    fun flushCookies() = webViewManager.flushAllProfileCookies()
+
+    private fun clearStagedShareIfMatches(accountId: Long) {
+        if (stagedUpload?.accountId == accountId) {
+            stagedUpload = null
+        }
+        if (_activeShareBanner.value?.accountId == accountId) {
+            _activeShareBanner.value = null
+        }
+    }
+
     fun onAppBackgrounded() {
         val current = _securityState.value
         if (current.appLockEnabled && AppLockHelper.checkStatus(app) == DeviceAuthStatus.AVAILABLE) {
@@ -776,6 +816,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         webViewManager.onUrlChanged = null
         webViewManager.onDownloadEvent = null
+        webViewManager.isAccountActive = null
         super.onCleared()
     }
 }

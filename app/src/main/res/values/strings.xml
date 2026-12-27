@@ -270,4 +270,10 @@
 
     <string name="status_roadmap_tahap4_title">Cakupan Aktif (Tahap 1–4 Lengkap)</string>
     <string name="status_roadmap_tahap4_body">Seluruh fitur Tahap 1–4 aktif: profil terpisah, CRUD aplikasi &amp; akun, label &amp; warna, kunci biometrik/PIN, upload/download, tempel link login, mode ganda, foreground service, hibernasi, bagikan ke akun, backup JSON, dan usage Muse dengan pengingat WorkManager.</string>
+
+    <!-- Popup Login & Download Blob -->
+    <string name="popup_login_title">Jendela Login</string>
+    <string name="popup_close_desc">Tutup jendela popup</string>
+    <string name="msg_download_saved">Unduhan “%1$s” disimpan ke folder Download.</string>
+    <string name="msg_download_blob_too_large">File terlalu besar untuk diunduh (maks. 25 MB).</string>
 </resources>

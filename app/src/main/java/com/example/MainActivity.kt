@@ -137,8 +137,8 @@ class MainActivity : FragmentActivity() {
 
             DisposableEffect(this) {
                 viewModel.webViewManager.attachActivity(this@MainActivity)
-                viewModel.webViewManager.onFileChooserRequested = { callback, params ->
-                    launchSystemFileChooser(callback, params)
+                viewModel.webViewManager.onFileChooserRequested = { accountId, callback, params ->
+                    launchSystemFileChooser(accountId, callback, params)
                 }
                 onDispose {
                     viewModel.webViewManager.onFileChooserRequested = null
@@ -153,6 +153,7 @@ class MainActivity : FragmentActivity() {
                     when (event) {
                         Lifecycle.Event.ON_RESUME -> viewModel.refreshAuthStatus()
                         Lifecycle.Event.ON_STOP -> {
+                            viewModel.flushCookies()
                             if (!suppressNextBackgroundLock && !isChangingConfigurations && !promptActive) {
                                 viewModel.onAppBackgrounded()
                             }
@@ -266,12 +267,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun launchSystemFileChooser(
+        callerAccountId: Long,
         callback: ValueCallback<Array<Uri>>,
         params: WebChromeClient.FileChooserParams?,
     ): Boolean {
-        // If user recently shared files to this account via Share Intent, hand them off explicitly
-        // only when the user taps the web page's own upload button (never sent automatically).
-        val staged = viewModel.consumeStagedUploadUris()
+        // If user recently shared files to this exact account via Share Intent, hand them off
+        // only when THAT account's WebView triggers upload (never across accounts or auto-sent).
+        val staged = viewModel.consumeStagedUploadUris(callerAccountId)
         if (staged != null && staged.isNotEmpty()) {
             callback.onReceiveValue(staged)
             return true
@@ -423,6 +425,9 @@ private fun SessionSwitcherRoot(
                             onCheckMuseUsage = viewModel::startCheckMuseUsage,
                             onReadMuseUsage = viewModel::readMuseUsageNow,
                             onDismissMuseGuide = viewModel::dismissMuseGuide,
+                            onGetPopupWebView = viewModel::getPopupWebView,
+                            onPopupBack = viewModel::goBackInPopup,
+                            onClosePopup = viewModel::closePopup,
                             onNotify = viewModel::notifyMessage,
                         )
 
