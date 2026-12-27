@@ -1,10 +1,14 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -13,8 +17,11 @@ import com.example.data.AccountBackupManager
 import com.example.data.AccountEntity
 import com.example.data.AccountSessionItem
 import com.example.data.AppWithAccounts
+import com.example.data.SharedFileCache
 import com.example.data.UrlValidator
 import com.example.data.WebAppEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.muse.MuseResetReminderWorker
 import com.example.muse.MuseUsageParser
 import com.example.security.AppLockHelper
@@ -36,6 +43,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class DockTab {
     SESSIONS,
@@ -69,6 +77,7 @@ sealed interface AppDialogState {
     data class ConfirmDeleteAccount(val item: AccountSessionItem) : AppDialogState
     data class ConfirmDeleteApp(val group: AppWithAccounts) : AppDialogState
     data class SharePicker(val payload: PendingSharePayload) : AppDialogState
+    data class ConfirmExternalLink(val url: String, val scheme: String) : AppDialogState
 }
 
 data class SecurityUiState(
@@ -76,6 +85,9 @@ data class SecurityUiState(
     val isLocked: Boolean = false,
     val isAuthLoaded: Boolean = false,
     val authStatus: DeviceAuthStatus = DeviceAuthStatus.AVAILABLE,
+    val flagSecureEnabled: Boolean = false,
+    val webDarkModeEnabled: Boolean = true,
+    val thirdPartyCookiesEnabled: Boolean = true,
 )
 
 data class SessionRuntimeState(
@@ -132,6 +144,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     private val repository = app.repository
     private val preferences = app.preferences
     val webViewManager = app.webViewSessionManager
+    val customFullscreenView = webViewManager.customFullscreenView
 
     private val _selectedTab = MutableStateFlow(DockTab.SESSIONS)
     private val _activeAccountId = MutableStateFlow<Long?>(null)
@@ -244,6 +257,10 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 uiState.value.secondarySession?.account?.id == accountId
         }
 
+        webViewManager.onExternalLinkRequested = { url, scheme ->
+            _dialogState.value = AppDialogState.ConfirmExternalLink(url = url, scheme = scheme)
+        }
+
         webViewManager.onDownloadEvent = { event ->
             val msg = when (event) {
                 is DownloadEvent.Started -> app.getString(R.string.msg_download_started, event.fileName)
@@ -255,6 +272,13 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             emitMessage(msg)
         }
 
+        // Keep toggle synced with DataStore so pressing "Hentikan" in the notification turns it OFF.
+        viewModelScope.launch {
+            preferences.keepAliveEnabled.collect { enabled ->
+                _keepAliveEnabled.value = enabled
+            }
+        }
+
         // Keep ongoing foreground notification updated whenever active WebView count changes.
         viewModelScope.launch {
             webViewManager.snapshot.collect { snapshot ->
@@ -264,23 +288,64 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        // Keep privacy toggles synced with DataStore and live WebViews.
+        viewModelScope.launch {
+            combine(
+                preferences.flagSecureEnabled,
+                preferences.webDarkModeEnabled,
+                preferences.thirdPartyCookiesEnabled,
+            ) { flagSecure, darkMode, thirdPartyCookies ->
+                Triple(flagSecure, darkMode, thirdPartyCookies)
+            }.collect { (flagSecure, darkMode, thirdPartyCookies) ->
+                _securityState.value = _securityState.value.copy(
+                    flagSecureEnabled = flagSecure,
+                    webDarkModeEnabled = darkMode,
+                    thirdPartyCookiesEnabled = thirdPartyCookies,
+                )
+                webViewManager.updatePrivacySettings(darkMode, thirdPartyCookies)
+            }
+        }
+
         viewModelScope.launch {
             repository.ensureStarterApps()
             val lockEnabled = preferences.appLockEnabled.first()
             val keepAlive = preferences.keepAliveEnabled.first()
+            val flagSecure = preferences.flagSecureEnabled.first()
+            val darkMode = preferences.webDarkModeEnabled.first()
+            val thirdPartyCookies = preferences.thirdPartyCookiesEnabled.first()
             val status = AppLockHelper.checkStatus(app)
             val shouldLockInitially = lockEnabled && status == DeviceAuthStatus.AVAILABLE
-            _keepAliveEnabled.value = keepAlive
+            val hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    app,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            val effectiveKeepAlive = keepAlive && hasNotificationPermission
+            if (keepAlive && !hasNotificationPermission) {
+                preferences.setKeepAliveEnabled(false)
+            }
+            _keepAliveEnabled.value = effectiveKeepAlive
+            webViewManager.updatePrivacySettings(darkMode, thirdPartyCookies)
             _securityState.value = SecurityUiState(
                 appLockEnabled = lockEnabled,
                 isLocked = shouldLockInitially,
                 isAuthLoaded = true,
                 authStatus = status,
+                flagSecureEnabled = flagSecure,
+                webDarkModeEnabled = darkMode,
+                thirdPartyCookiesEnabled = thirdPartyCookies,
             )
             webViewManager.refreshCapabilityStatus()
             _isReady.value = true
-            if (keepAlive) {
-                SessionKeepAliveService.startOrUpdate(app, webViewManager.snapshot.value.activeAccountIds.size)
+            if (effectiveKeepAlive) {
+                val dispatched = SessionKeepAliveService.startOrUpdate(
+                    app,
+                    webViewManager.snapshot.value.activeAccountIds.size,
+                )
+                if (!dispatched) {
+                    preferences.setKeepAliveEnabled(false)
+                    _keepAliveEnabled.value = false
+                }
             }
         }
     }
@@ -330,23 +395,69 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         emitMessage(app.getString(R.string.msg_account_woken, item.account.displayName))
     }
 
-    fun setKeepAliveEnabled(enabled: Boolean) {
+    fun setKeepAliveEnabled(enabled: Boolean, silent: Boolean = false) {
         viewModelScope.launch {
-            preferences.setKeepAliveEnabled(enabled)
-            _keepAliveEnabled.value = enabled
-            if (enabled) {
-                SessionKeepAliveService.startOrUpdate(app, webViewManager.snapshot.value.activeAccountIds.size)
-                emitMessage(app.getString(R.string.msg_fgs_started))
-            } else {
+            if (!enabled) {
+                preferences.setKeepAliveEnabled(false)
+                _keepAliveEnabled.value = false
                 SessionKeepAliveService.stop(app)
-                emitMessage(app.getString(R.string.msg_fgs_stopped))
+                if (!silent) {
+                    emitMessage(app.getString(R.string.msg_fgs_stopped))
+                }
+                return@launch
+            }
+
+            val dispatched = SessionKeepAliveService.startOrUpdate(
+                app,
+                webViewManager.snapshot.value.activeAccountIds.size,
+            )
+            if (!dispatched) {
+                preferences.setKeepAliveEnabled(false)
+                _keepAliveEnabled.value = false
+                emitMessage(app.getString(R.string.msg_fgs_start_failed))
+                return@launch
+            }
+
+            val actuallyRunning = withTimeoutOrNull(1_500L) {
+                SessionKeepAliveService.isRunning.first { it }
+            } == true
+
+            if (actuallyRunning) {
+                preferences.setKeepAliveEnabled(true)
+                _keepAliveEnabled.value = true
+                if (!silent) {
+                    emitMessage(app.getString(R.string.msg_fgs_started))
+                }
+            } else {
+                preferences.setKeepAliveEnabled(false)
+                _keepAliveEnabled.value = false
+                emitMessage(app.getString(R.string.msg_fgs_start_failed))
             }
         }
     }
 
     fun onIncomingShare(payload: PendingSharePayload) {
         if (payload.text.isNullOrBlank() && payload.fileUris.isEmpty()) return
-        _dialogState.value = AppDialogState.SharePicker(payload)
+        if (payload.fileUris.isEmpty()) {
+            _dialogState.value = AppDialogState.SharePicker(payload)
+            return
+        }
+        viewModelScope.launch {
+            val copyResult = withContext(Dispatchers.IO) {
+                SharedFileCache.copyIncomingUris(app, payload.fileUris)
+            }
+            if (copyResult.tooLargeCount > 0) {
+                emitMessage(app.getString(R.string.msg_share_file_too_large, copyResult.tooLargeCount))
+            }
+            if (copyResult.skippedCount > 0) {
+                emitMessage(app.getString(R.string.msg_share_file_copy_failed, copyResult.skippedCount))
+            }
+            if (!payload.text.isNullOrBlank() || copyResult.uris.isNotEmpty()) {
+                _dialogState.value = AppDialogState.SharePicker(
+                    payload.copy(fileUris = copyResult.uris),
+                )
+            }
+        }
     }
 
     fun selectShareTarget(payload: PendingSharePayload, target: AccountSessionItem) {
@@ -381,7 +492,10 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         val current = stagedUpload ?: return null
         if (current.accountId != callerAccountId) return null
         stagedUpload = null
-        return if (current.uris.isNotEmpty()) current.uris.toTypedArray() else null
+        if (current.uris.isEmpty()) return null
+        // Never delete files once handed off to a WebView in this session.
+        SharedFileCache.markHandedToWebView(current.uris)
+        return current.uris.toTypedArray()
     }
 
     fun buildBackupExportJson(): Triple<String, Int, Int> {
@@ -522,14 +636,20 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 checkedAtMs = 0L,
                 reminderScheduled = false,
             )
+            val isDisplayed = _selectedTab.value == DockTab.SESSIONS && (
+                uiState.value.activeSession?.account?.id == item.account.id ||
+                    uiState.value.secondarySession?.account?.id == item.account.id
+                )
+            val protected = buildSet {
+                uiState.value.activeSession?.account?.id?.let(::add)
+                uiState.value.secondarySession?.account?.id?.let(::add)
+            }
             val result = webViewManager.clearAndDeleteProfile(
                 accountId = item.account.id,
                 profileName = item.account.profileName,
-                reloadAfterUrl = if (_selectedTab.value == DockTab.SESSIONS && _activeAccountId.value == item.account.id) {
-                    item.app.url
-                } else {
-                    null
-                },
+                reloadAfterUrl = if (isDisplayed) item.app.url else null,
+                protectedAccountIds = protected,
+                desktopMode = item.account.desktopMode,
             )
             emitMessage(app.getString(R.string.msg_account_logged_out, item.account.displayName))
             if (result == ProfileCleanupResult.DATA_CLEARED_ONLY) {
@@ -697,9 +817,21 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         }
         val pageState = webViewManager.snapshot.value.pageStates[item.account.id]
         val result = if (pageState?.errorKind == WebViewErrorKind.RENDERER_GONE) {
-            webViewManager.recreateAfterRendererCrash(item.account.id, item.account.profileName, targetUrl)
+            webViewManager.recreateAfterRendererCrash(
+                accountId = item.account.id,
+                profileName = item.account.profileName,
+                targetUrl = targetUrl,
+                protectedAccountIds = protected,
+                desktopMode = item.account.desktopMode,
+            )
         } else {
-            webViewManager.getOrCreateWebView(item.account.id, item.account.profileName, targetUrl, protected)
+            webViewManager.getOrCreateWebView(
+                accountId = item.account.id,
+                profileName = item.account.profileName,
+                initialUrl = targetUrl,
+                protectedAccountIds = protected,
+                desktopMode = item.account.desktopMode,
+            )
         }
         if (result.evictedAccountId != null) {
             emitMessage(app.getString(R.string.msg_account_evicted))
@@ -708,12 +840,20 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openLoginLink(item: AccountSessionItem, rawLink: String): Int? {
-        val normalized = UrlValidator.normalizeAndValidate(rawLink) ?: return R.string.login_link_error_invalid
+        val normalized = UrlValidator.extractFirstHttpsUrl(rawLink)
+            ?: UrlValidator.normalizeAndValidate(rawLink)
+            ?: return R.string.login_link_error_invalid
         _hibernatedIds.value = _hibernatedIds.value - item.account.id
+        val protected = buildSet {
+            uiState.value.activeSession?.account?.id?.let(::add)
+            uiState.value.secondarySession?.account?.id?.let(::add)
+        }
         webViewManager.loadUrlInAccount(
             accountId = item.account.id,
             profileName = item.account.profileName,
             url = normalized,
+            protectedAccountIds = protected,
+            desktopMode = item.account.desktopMode,
         )
         emitMessage(app.getString(R.string.msg_login_link_opened, item.account.displayName))
         return null
@@ -724,7 +864,17 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         val pageState = webViewManager.snapshot.value.pageStates[item.account.id]
         if (pageState?.errorKind == WebViewErrorKind.RENDERER_GONE) {
             val targetUrl = item.account.lastUrl?.takeIf { UrlValidator.isSafeWebUrl(it) } ?: item.app.url
-            webViewManager.recreateAfterRendererCrash(item.account.id, item.account.profileName, targetUrl)
+            val protected = buildSet {
+                uiState.value.activeSession?.account?.id?.let(::add)
+                uiState.value.secondarySession?.account?.id?.let(::add)
+            }
+            webViewManager.recreateAfterRendererCrash(
+                accountId = item.account.id,
+                profileName = item.account.profileName,
+                targetUrl = targetUrl,
+                protectedAccountIds = protected,
+                desktopMode = item.account.desktopMode,
+            )
         } else {
             webViewManager.reload(item.account.id, item.app.url)
         }
@@ -772,6 +922,55 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setFlagSecureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setFlagSecureEnabled(enabled)
+        }
+    }
+
+    fun setWebDarkModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setWebDarkModeEnabled(enabled)
+        }
+    }
+
+    fun setThirdPartyCookiesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setThirdPartyCookiesEnabled(enabled)
+        }
+    }
+
+    fun toggleDesktopMode(item: AccountSessionItem) {
+        val next = !item.account.desktopMode
+        viewModelScope.launch {
+            repository.updateAccountDesktopMode(item.account.id, next)
+            webViewManager.setDesktopMode(item.account.id, next)
+            emitMessage(
+                app.getString(
+                    if (next) R.string.msg_desktop_mode_on else R.string.msg_desktop_mode_off,
+                    item.account.displayName,
+                ),
+            )
+        }
+    }
+
+    fun findInPage(accountId: Long, query: String) = webViewManager.findInPage(accountId, query)
+
+    fun findNext(accountId: Long, forward: Boolean) = webViewManager.findNext(accountId, forward)
+
+    fun clearFind(accountId: Long? = null) = webViewManager.clearFind(accountId)
+
+    fun exitFullscreen() = webViewManager.exitFullscreen()
+
+    fun triggerTestResetNotification() {
+        val targetName = uiState.value.museSessionsSortedByReset.firstOrNull()?.account?.displayName
+            ?: "Muse"
+        val sent = MuseResetReminderWorker.showTestNotification(app, targetName)
+        emitMessage(
+            app.getString(if (sent) R.string.muse_test_notif_sent else R.string.muse_test_notif_denied),
+        )
+    }
+
     fun getPopupWebView(accountId: Long): WebView? = webViewManager.getPopupWebView(accountId)
 
     fun goBackInPopup(): Boolean = webViewManager.goBackInPopup()
@@ -817,6 +1016,8 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         webViewManager.onUrlChanged = null
         webViewManager.onDownloadEvent = null
         webViewManager.isAccountActive = null
+        webViewManager.onExternalLinkRequested = null
+        webViewManager.onStoragePermissionNeeded = null
         super.onCleared()
     }
 }

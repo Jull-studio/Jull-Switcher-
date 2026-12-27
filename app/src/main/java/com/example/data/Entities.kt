@@ -48,6 +48,7 @@ data class AccountEntity(
     @ColumnInfo(name = "usage_remaining_tokens") val usageRemainingTokens: String? = null,
     @ColumnInfo(name = "usage_last_checked_at") val usageLastCheckedAt: Long = 0L,
     @ColumnInfo(name = "usage_reminder_scheduled") val usageReminderScheduled: Boolean = false,
+    @ColumnInfo(name = "desktop_mode") val desktopMode: Boolean = false,
 )
 
 data class AppWithAccounts(

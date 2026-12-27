@@ -85,19 +85,46 @@ object MuseUsageParser {
     }
 
     private fun parseUsedPercent(text: String): Int? {
-        // Explicit patterns like "42% used", "42% terpakai", "75% of limit"
-        val p1 = Regex(
-            """\b(\d{1,3})\s*%\s*(?:used|terpakai|of\s+(?:your\s+)?(?:limit|quota)|kuota|usage)\b""",
+        val remainingAfterRegex = Regex(
+            """\A[ \t]*(?:of[ \t]+(?:your[ \t]+)?(?:limit|quota)[ \t]+)?(?:remaining|left|tersisa|sisa)\b""",
             RegexOption.IGNORE_CASE,
         )
-        p1.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+        val remainingBeforeRegex = Regex(
+            """\b(?:remaining|left|tersisa|sisa)[ \t]*[:\-]?[ \t]*\z""",
+            RegexOption.IGNORE_CASE,
+        )
 
-        // Explicit patterns like "Usage: 42%", "Used 65%", "Terpakai: 80%"
-        val p2 = Regex(
-            """\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(\d{1,3})\s*%""",
+        fun isRemainingMatch(match: MatchResult): Boolean {
+            val before = text.substring((match.range.first - 20).coerceAtLeast(0), match.range.first)
+            val after = text.substring(
+                (match.range.last + 1).coerceAtMost(text.length),
+                (match.range.last + 36).coerceAtMost(text.length),
+            )
+            val innerText = text.substring(match.range.first, (match.range.last + 1).coerceAtMost(text.length))
+            val innerHasRemaining = Regex("""\b(?:remaining|left|tersisa|sisa)\b""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(innerText)
+            return innerHasRemaining || remainingBeforeRegex.containsMatchIn(before) || remainingAfterRegex.containsMatchIn(after)
+        }
+
+        // Explicit patterns like "42% used", "42% terpakai", "75% of limit" (NOT "% of quota remaining")
+        val p1 = Regex(
+            """\b(\d{1,3})[ \t]*%[ \t]*(?:used|terpakai|of[ \t]+(?:your[ \t]+)?(?:limit|quota)|kuota|usage)\b""",
             RegexOption.IGNORE_CASE,
         )
-        p2.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+        for (m in p1.findAll(text)) {
+            if (isRemainingMatch(m)) continue
+            m.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+        }
+
+        // Explicit patterns like "Usage: 42%", "Used 65%", "Terpakai: 80%" (skip "Usage: 60% remaining")
+        val p2 = Regex(
+            """\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(\d{1,3})[ \t]*%""",
+            RegexOption.IGNORE_CASE,
+        )
+        for (m in p2.findAll(text)) {
+            if (isRemainingMatch(m)) continue
+            m.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+        }
 
         return null
     }
@@ -123,7 +150,7 @@ object MuseUsageParser {
     private fun parseResetInfo(text: String, nowMs: Long, timeZone: TimeZone): Pair<String?, Long?> {
         // Grab explicit line/segment containing reset keywords.
         val lineRegex = Regex(
-            """\b(?:resets?\s+(?:on|at|in)|reset(?:s|ting)?|tanggal\s+reset|di-?reset)\b[^\n]{0,56}""",
+            """\b(?:resets?\s+(?:on|at|in)|reset(?:s|ting)?|tanggal\s+reset|di-?reset)\b[^\n]{0,64}""",
             RegexOption.IGNORE_CASE,
         )
         val match = lineRegex.find(text)?.value?.trim() ?: return null to null
@@ -152,14 +179,17 @@ object MuseUsageParser {
             return label to epoch
         }
 
-        // 3) ISO date: yyyy-MM-dd
+        // 3) ISO date (+ optional time): "2027-02-01", "2027-02-01 09:00", "2027-02-01 at 9:00 AM"
         val isoRegex = Regex("""\b(\d{4})-(\d{2})-(\d{2})\b""")
         isoRegex.find(match)?.let { m ->
             val parsed = parseDateWithFormats(m.value, listOf("yyyy-MM-dd"), nowMs, timeZone)
-            if (parsed != null) return m.value to parsed
+            if (parsed != null) {
+                return applyOptionalTrailingTime(match, m, parsed, timeZone)
+            }
         }
 
-        // 4) English/Indonesian named month formats: "Jan 15, 2027", "15 Jan 2027", "15 Januari"
+        // 4) English/Indonesian named month formats (+ optional time):
+        //    "Jan 15, 2027 at 9:00 AM", "15 Januari pukul 09:00", "15 Jan 2027", "15 Januari"
         val namedDateFormats = listOf(
             "MMM d, yyyy",
             "MMMM d, yyyy",
@@ -175,18 +205,60 @@ object MuseUsageParser {
         )
         for (candidate in dateSubstringRegex.findAll(match)) {
             val epoch = parseDateWithFormats(candidate.value, namedDateFormats, nowMs, timeZone)
-            if (epoch != null) return candidate.value to epoch
+            if (epoch != null) {
+                return applyOptionalTrailingTime(match, candidate, epoch, timeZone)
+            }
         }
 
-        // 5) Numeric slash date: dd/MM/yyyy (prefer only 4-digit year to avoid ambiguity)
+        // 5) Numeric slash date (+ optional time): "15/01/2027", "15/01/2027 09:00"
         val slashRegex = Regex("""\b(\d{1,2}/\d{1,2}/\d{4})\b""")
         slashRegex.find(match)?.let { m ->
             val parsed = parseDateWithFormats(m.value, listOf("dd/MM/yyyy"), nowMs, timeZone)
-            if (parsed != null) return m.value to parsed
+            if (parsed != null) {
+                return applyOptionalTrailingTime(match, m, parsed, timeZone)
+            }
         }
 
         // Keep exact literal reset text if found, with null epoch (never invent a timestamp!).
         return match to null
+    }
+
+    private fun applyOptionalTrailingTime(
+        segment: String,
+        dateMatch: MatchResult,
+        dateEpochMs: Long,
+        timeZone: TimeZone,
+    ): Pair<String, Long> {
+        val after = segment.substring((dateMatch.range.last + 1).coerceAtMost(segment.length))
+        val trailingTimeRegex = Regex(
+            """^[,\s]+(?:at\s+|pukul\s+)?(\d{1,2}):(\d{2})(?:\s*(AM|PM))?\b|^[,\s]+(?:at\s+|pukul\s+)(\d{1,2})\s*(AM|PM)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        val timeMatch = trailingTimeRegex.find(after) ?: return dateMatch.value to dateEpochMs
+
+        val rawHour = (timeMatch.groupValues[1].ifEmpty { timeMatch.groupValues[4] }).toIntOrNull()
+            ?: return dateMatch.value to dateEpochMs
+        val minute = if (timeMatch.groupValues[2].isEmpty()) 0 else {
+            timeMatch.groupValues[2].toIntOrNull() ?: return dateMatch.value to dateEpochMs
+        }
+        val amPm = (timeMatch.groupValues[3].ifEmpty { timeMatch.groupValues[5] }).uppercase(Locale.ROOT)
+        if (minute !in 0..59) return dateMatch.value to dateEpochMs
+
+        val hour24 = when (amPm) {
+            "AM" -> if (rawHour !in 1..12) return dateMatch.value to dateEpochMs else if (rawHour == 12) 0 else rawHour
+            "PM" -> if (rawHour !in 1..12) return dateMatch.value to dateEpochMs else if (rawHour == 12) 12 else rawHour + 12
+            else -> if (rawHour !in 0..23) return dateMatch.value to dateEpochMs else rawHour
+        }
+
+        val cal = Calendar.getInstance(timeZone).apply {
+            timeInMillis = dateEpochMs
+            set(Calendar.HOUR_OF_DAY, hour24)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val combinedLabel = (dateMatch.value + timeMatch.value).trim()
+        return combinedLabel to cal.timeInMillis
     }
 
     private fun parseNextWeekdayTime(

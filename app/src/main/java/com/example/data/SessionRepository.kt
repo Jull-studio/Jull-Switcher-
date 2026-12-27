@@ -132,6 +132,10 @@ class SessionRepository(private val dao: SessionDao) {
         )
     }
 
+    suspend fun updateAccountDesktopMode(accountId: Long, enabled: Boolean) {
+        dao.updateDesktopMode(accountId, enabled)
+    }
+
     suspend fun importBackup(document: BackupDocument): BackupImportSummary {
         var addedApps = 0
         var addedAccounts = 0

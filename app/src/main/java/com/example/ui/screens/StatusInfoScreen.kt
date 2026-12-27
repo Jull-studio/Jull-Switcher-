@@ -70,6 +70,9 @@ fun StatusInfoScreen(
     onToggleAppLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
+    onToggleFlagSecure: (Boolean) -> Unit,
+    onToggleWebDarkMode: (Boolean) -> Unit,
+    onToggleThirdPartyCookies: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val snapshot = uiState.poolSnapshot
@@ -396,6 +399,58 @@ fun StatusInfoScreen(
             }
         }
 
+        item(key = "privacy_webview") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .neuRaisedSurface(cornerRadius = 20.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = NeuAccent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.privacy_section_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = NeuTextPrimary,
+                    )
+                }
+
+                PrivacyToggleRow(
+                    title = stringResource(R.string.flag_secure_title),
+                    subtitle = stringResource(R.string.flag_secure_subtitle),
+                    checked = security.flagSecureEnabled,
+                    onCheckedChange = onToggleFlagSecure,
+                    testTag = "flag_secure_switch",
+                )
+
+                PrivacyToggleRow(
+                    title = stringResource(R.string.web_dark_mode_title),
+                    subtitle = stringResource(R.string.web_dark_mode_subtitle),
+                    checked = security.webDarkModeEnabled,
+                    onCheckedChange = onToggleWebDarkMode,
+                    testTag = "web_dark_mode_switch",
+                )
+
+                PrivacyToggleRow(
+                    title = stringResource(R.string.third_party_cookies_title),
+                    subtitle = stringResource(R.string.third_party_cookies_subtitle),
+                    checked = security.thirdPartyCookiesEnabled,
+                    onCheckedChange = onToggleThirdPartyCookies,
+                    testTag = "third_party_cookies_switch",
+                )
+            }
+        }
+
         item(key = "stage") {
             Column(
                 modifier = Modifier
@@ -515,5 +570,50 @@ private fun SecurityRuleRow(
                 color = NeuTextSecondary,
             )
         }
+    }
+}
+
+@Composable
+private fun PrivacyToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = NeuTextPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = NeuTextSecondary,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = NeuOnAccent,
+                checkedTrackColor = NeuAccent,
+                uncheckedThumbColor = NeuTextSecondary,
+                uncheckedTrackColor = NeuSurfaceSunken,
+                uncheckedBorderColor = NeuOutline,
+            ),
+            modifier = Modifier.testTag(testTag),
+        )
     }
 }

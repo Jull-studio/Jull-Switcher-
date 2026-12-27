@@ -40,18 +40,32 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Splitscreen
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,19 +143,61 @@ fun SessionsScreen(
     onGetPopupWebView: (Long) -> WebView?,
     onPopupBack: () -> Boolean,
     onClosePopup: () -> Unit,
+    onToggleDesktopMode: (AccountSessionItem) -> Unit,
+    onCopyCleanUrl: (String) -> Unit,
+    onShareCleanUrl: (String) -> Unit,
+    onFindInPage: (Long, String) -> Unit,
+    onFindNext: (Long, Boolean) -> Unit,
+    onClearFind: () -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeSession = uiState.activeSession
     val activePageState = activeSession?.let { uiState.poolSnapshot.pageStates[it.account.id] }
     val popupState = uiState.poolSnapshot.popupState
+    val findState = uiState.poolSnapshot.findState
     var showLoginLinkBar by remember { mutableStateOf(false) }
+    var showFindBar by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var accountSearchQuery by remember { mutableStateOf("") }
+    var selectedFilterAppId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(activeSession?.account?.id) {
+        if (showFindBar || findQuery.isNotEmpty()) {
+            showFindBar = false
+            findQuery = ""
+            onClearFind()
+        }
+    }
+
+    val showSearchAndFilter = uiState.sessionItems.size > 4
+    val filteredSessions = remember(uiState.sessionItems, showSearchAndFilter, accountSearchQuery, selectedFilterAppId) {
+        if (!showSearchAndFilter) {
+            uiState.sessionItems
+        } else {
+            val q = accountSearchQuery.trim().lowercase()
+            uiState.sessionItems.filter { item ->
+                val matchesApp = selectedFilterAppId == null || item.app.id == selectedFilterAppId
+                val matchesQuery = q.isEmpty() ||
+                    item.account.displayName.lowercase().contains(q) ||
+                    item.account.label.lowercase().contains(q) ||
+                    item.app.name.lowercase().contains(q)
+                matchesApp && matchesQuery
+            }
+        }
+    }
 
     BackHandler(enabled = popupState != null) {
         if (!onPopupBack()) onClosePopup()
     }
 
-    BackHandler(enabled = popupState == null && activeSession != null && activePageState?.canGoBack == true) {
+    BackHandler(enabled = popupState == null && showFindBar) {
+        showFindBar = false
+        findQuery = ""
+        onClearFind()
+    }
+
+    BackHandler(enabled = popupState == null && !showFindBar && activeSession != null && activePageState?.canGoBack == true) {
         activeSession?.let(onBack)
     }
 
@@ -163,8 +219,18 @@ fun SessionsScreen(
             onToggleDualMode = onToggleDualMode,
         )
 
+        if (showSearchAndFilter) {
+            AccountSearchAndFilterStrip(
+                searchQuery = accountSearchQuery,
+                onSearchQueryChange = { accountSearchQuery = it },
+                apps = uiState.apps,
+                selectedAppId = selectedFilterAppId,
+                onSelectAppFilter = { selectedFilterAppId = it },
+            )
+        }
+
         AccountTabStrip(
-            sessions = uiState.sessionItems,
+            sessions = filteredSessions,
             activeAccountId = activeSession?.account?.id,
             activeInMemoryIds = uiState.poolSnapshot.activeAccountIds,
             hibernatedIds = uiState.runtimeState.hibernatedAccountIds,
@@ -213,12 +279,20 @@ fun SessionsScreen(
                 )
                 val isPrimaryHibernated = uiState.runtimeState.hibernatedAccountIds.contains(activeSession.account.id)
 
+                val rawCurrentUrl = primaryPageState.currentUrl.ifBlank { activeSession.app.url }
+                val cleanShareableUrl = if (UrlValidator.isLikelyLoginUrl(rawCurrentUrl)) {
+                    null
+                } else {
+                    UrlValidator.stripQueryAndFragment(rawCurrentUrl)
+                }
+
                 SessionToolbar(
                     accountColor = accountColor,
                     session = activeSession,
                     pageState = primaryPageState,
                     isLoginLinkOpen = showLoginLinkBar,
                     isHibernated = isPrimaryHibernated,
+                    canShareOrCopyUrl = cleanShareableUrl != null,
                     onToggleLoginLink = { showLoginLinkBar = !showLoginLinkBar },
                     onBack = { onBack(activeSession) },
                     onForward = { onForward(activeSession) },
@@ -226,7 +300,46 @@ fun SessionsScreen(
                     onHome = { onHome(activeSession) },
                     onHibernate = { onHibernateAccount(activeSession) },
                     onLogout = { onLogoutRequest(activeSession) },
+                    onToggleDesktopMode = { onToggleDesktopMode(activeSession) },
+                    onCopyUrl = {
+                        if (cleanShareableUrl != null) {
+                            onCopyCleanUrl(cleanShareableUrl)
+                        }
+                    },
+                    onShareUrl = {
+                        if (cleanShareableUrl != null) {
+                            onShareCleanUrl(cleanShareableUrl)
+                        }
+                    },
+                    onOpenFind = {
+                        showFindBar = true
+                        if (findQuery.isNotBlank()) {
+                            onFindInPage(activeSession.account.id, findQuery)
+                        }
+                    },
                 )
+
+                AnimatedVisibility(
+                    visible = showFindBar && !isPrimaryHibernated,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    FindInPageBar(
+                        query = findQuery,
+                        findState = findState?.takeIf { it.accountId == activeSession.account.id },
+                        onQueryChange = { q ->
+                            findQuery = q
+                            onFindInPage(activeSession.account.id, q)
+                        },
+                        onPrev = { onFindNext(activeSession.account.id, false) },
+                        onNext = { onFindNext(activeSession.account.id, true) },
+                        onClose = {
+                            showFindBar = false
+                            findQuery = ""
+                            onClearFind()
+                        },
+                    )
+                }
 
                 AnimatedVisibility(
                     visible = showLoginLinkBar,
@@ -636,12 +749,201 @@ private fun AccountTabStrip(
 }
 
 @Composable
+private fun AccountSearchAndFilterStrip(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    apps: List<com.example.data.WebAppEntity>,
+    selectedAppId: Long?,
+    onSelectAppFilter: (Long?) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NeuBase)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.search_accounts_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = NeuTextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = NeuTextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            colors = neuTextFieldColors(),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("search_accounts_input"),
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item(key = "filter_all") {
+                FilterChip(
+                    selected = selectedAppId == null,
+                    onClick = { onSelectAppFilter(null) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.filter_all_apps),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NeuAccentContainer,
+                        selectedLabelColor = NeuAccent,
+                        containerColor = NeuSurface,
+                        labelColor = NeuTextSecondary,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("filter_app_all"),
+                )
+            }
+            items(apps, key = { it.id }) { appEntity ->
+                val isSelected = selectedAppId == appEntity.id
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectAppFilter(if (isSelected) null else appEntity.id) },
+                    label = {
+                        Text(
+                            text = appEntity.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = NeuAccentContainer,
+                        selectedLabelColor = NeuAccent,
+                        containerColor = NeuSurface,
+                        labelColor = NeuTextSecondary,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("filter_app_${appEntity.id}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FindInPageBar(
+    query: String,
+    findState: com.example.webview.FindInPageState?,
+    onQueryChange: (String) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NeuSurfaceElevated)
+            .border(width = 1.dp, color = NeuOutline)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("find_in_page_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.find_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                )
+            },
+            singleLine = true,
+            colors = neuTextFieldColors(),
+            shape = RoundedCornerShape(10.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onNext() }),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("find_in_page_input"),
+        )
+        if (findState != null && findState.query.isNotEmpty()) {
+            val displayIdx = if (findState.totalMatches > 0) findState.activeMatchOrdinal + 1 else 0
+            Text(
+                text = stringResource(R.string.find_count_format, displayIdx, findState.totalMatches),
+                style = MonoCaptionStyle,
+                color = NeuTextSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        IconButton(
+            onClick = onPrev,
+            enabled = (findState?.totalMatches ?: 0) > 0,
+            modifier = Modifier.testTag("find_prev_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = stringResource(R.string.find_prev_desc),
+                tint = if ((findState?.totalMatches ?: 0) > 0) NeuTextPrimary else NeuTextMuted,
+            )
+        }
+        IconButton(
+            onClick = onNext,
+            enabled = (findState?.totalMatches ?: 0) > 0,
+            modifier = Modifier.testTag("find_next_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.find_next_desc),
+                tint = if ((findState?.totalMatches ?: 0) > 0) NeuTextPrimary else NeuTextMuted,
+            )
+        }
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.testTag("find_close_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.action_close),
+                tint = NeuTextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SessionToolbar(
     accountColor: Color,
     session: AccountSessionItem,
     pageState: WebViewPageState,
     isLoginLinkOpen: Boolean,
     isHibernated: Boolean,
+    canShareOrCopyUrl: Boolean,
     onToggleLoginLink: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
@@ -649,8 +951,13 @@ private fun SessionToolbar(
     onHome: () -> Unit,
     onHibernate: () -> Unit,
     onLogout: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShareUrl: () -> Unit,
+    onOpenFind: () -> Unit,
 ) {
     val host = UrlValidator.extractHost(pageState.currentUrl.ifBlank { session.app.url })
+    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -730,39 +1037,180 @@ private fun SessionToolbar(
                 modifier = Modifier.size(19.dp),
             )
         }
-        IconButton(
-            onClick = onHome,
-            modifier = Modifier.testTag("toolbar_home_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Home,
-                contentDescription = stringResource(R.string.action_home),
-                tint = NeuTextPrimary,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        IconButton(
-            onClick = onHibernate,
-            enabled = !isHibernated,
-            modifier = Modifier.testTag("toolbar_hibernate_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Bedtime,
-                contentDescription = stringResource(R.string.action_hibernate),
-                tint = if (isHibernated) NeuTextMuted.copy(alpha = 0.5f) else NeuTextPrimary,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        IconButton(
-            onClick = onLogout,
-            modifier = Modifier.testTag("toolbar_logout_button"),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                contentDescription = stringResource(R.string.action_logout),
-                tint = NeuDanger,
-                modifier = Modifier.size(19.dp),
-            )
+        Box {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.testTag("toolbar_more_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.session_menu_desc),
+                    tint = NeuTextPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = NeuSurfaceElevated,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.menu_desktop_mode),
+                            color = NeuTextPrimary,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.DesktopWindows,
+                            contentDescription = null,
+                            tint = if (session.account.desktopMode) NeuAccent else NeuTextSecondary,
+                        )
+                    },
+                    trailingIcon = if (session.account.desktopMode) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = NeuAccent,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleDesktopMode()
+                    },
+                    modifier = Modifier.testTag("toolbar_desktop_mode"),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.menu_find_in_page),
+                            color = if (!isHibernated) NeuTextPrimary else NeuTextMuted,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = if (!isHibernated) NeuTextSecondary else NeuTextMuted,
+                        )
+                    },
+                    enabled = !isHibernated,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenFind()
+                    },
+                    modifier = Modifier.testTag("toolbar_find_in_page"),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.menu_copy_url),
+                            color = if (canShareOrCopyUrl) NeuTextPrimary else NeuTextMuted,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            tint = if (canShareOrCopyUrl) NeuTextSecondary else NeuTextMuted,
+                        )
+                    },
+                    enabled = canShareOrCopyUrl,
+                    onClick = {
+                        menuExpanded = false
+                        onCopyUrl()
+                    },
+                    modifier = Modifier.testTag("toolbar_copy_url"),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.menu_share_url),
+                            color = if (canShareOrCopyUrl) NeuTextPrimary else NeuTextMuted,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = if (canShareOrCopyUrl) NeuTextSecondary else NeuTextMuted,
+                        )
+                    },
+                    enabled = canShareOrCopyUrl,
+                    onClick = {
+                        menuExpanded = false
+                        onShareUrl()
+                    },
+                    modifier = Modifier.testTag("toolbar_share_url"),
+                )
+                HorizontalDivider(color = NeuOutline)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_home),
+                            color = NeuTextPrimary,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Home,
+                            contentDescription = null,
+                            tint = NeuTextSecondary,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onHome()
+                    },
+                    modifier = Modifier.testTag("toolbar_home_button"),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_hibernate),
+                            color = if (!isHibernated) NeuTextPrimary else NeuTextMuted,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Bedtime,
+                            contentDescription = null,
+                            tint = if (!isHibernated) NeuTextSecondary else NeuTextMuted,
+                        )
+                    },
+                    enabled = !isHibernated,
+                    onClick = {
+                        menuExpanded = false
+                        onHibernate()
+                    },
+                    modifier = Modifier.testTag("toolbar_hibernate_button"),
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.action_logout),
+                            color = NeuDanger,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            tint = NeuDanger,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onLogout()
+                    },
+                    modifier = Modifier.testTag("toolbar_logout_button"),
+                )
+            }
         }
     }
     Box(

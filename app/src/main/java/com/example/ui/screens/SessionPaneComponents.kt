@@ -298,7 +298,7 @@ fun DualModeDragDivider(
                     val optColor = parseAccountColor(option.account.colorHex)
                     Row(
                         modifier = Modifier
-                            .heightIn(min = 32.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isPicked) optColor.copy(alpha = 0.2f) else NeuSurfaceSunken)
                             .border(
@@ -307,7 +307,7 @@ fun DualModeDragDivider(
                                 shape = RoundedCornerShape(10.dp),
                             )
                             .clickable { onSelectSecondary(option.account.id) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("dual_bottom_option_${option.account.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -341,7 +341,7 @@ fun SharedContentBanner(
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val extractedUrl = banner.text?.let { UrlValidator.normalizeAndValidate(it.trim()) }
+    val extractedUrl = banner.text?.let { UrlValidator.extractFirstHttpsUrl(it) }
 
     Column(
         modifier = Modifier

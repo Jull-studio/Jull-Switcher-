@@ -14,6 +14,7 @@ import android.os.Message
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -31,7 +32,12 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.SharedFileCache
+import com.example.data.UrlValidator
 import com.example.muse.MuseUsageParser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +92,13 @@ sealed interface DownloadEvent {
     data class Failed(val fileName: String) : DownloadEvent
 }
 
+data class FindInPageState(
+    val accountId: Long,
+    val query: String = "",
+    val activeMatchOrdinal: Int = 0,
+    val totalMatches: Int = 0,
+)
+
 data class SessionPoolSnapshot(
     val isMultiProfileSupported: Boolean = false,
     val webViewVersion: String? = null,
@@ -93,6 +106,7 @@ data class SessionPoolSnapshot(
     val activeAccountIds: Set<Long> = emptySet(),
     val pageStates: Map<Long, WebViewPageState> = emptyMap(),
     val popupState: PopupSessionState? = null,
+    val findState: FindInPageState? = null,
 )
 
 data class WebViewAcquireResult(
@@ -121,13 +135,23 @@ class WebViewSessionManager(private val appContext: Context) {
 
     private var activityContext: Context? = null
 
+    private var webDarkModeEnabled: Boolean = true
+    private var thirdPartyCookiesEnabled: Boolean = true
+
     private val _snapshot = MutableStateFlow(SessionPoolSnapshot())
     val snapshot: StateFlow<SessionPoolSnapshot> = _snapshot.asStateFlow()
+
+    private val _customFullscreenView = MutableStateFlow<View?>(null)
+    val customFullscreenView: StateFlow<View?> = _customFullscreenView.asStateFlow()
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenAccountId: Long? = null
 
     var onUrlChanged: ((accountId: Long, url: String) -> Unit)? = null
     var onFileChooserRequested: ((accountId: Long, ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean)? = null
     var onDownloadEvent: ((DownloadEvent) -> Unit)? = null
     var isAccountActive: ((accountId: Long) -> Boolean)? = null
+    var onExternalLinkRequested: ((url: String, scheme: String) -> Unit)? = null
+    var onStoragePermissionNeeded: ((onGranted: () -> Unit) -> Unit)? = null
 
     private fun checkMultiProfileSupported(): Boolean {
         return runCatching {
@@ -181,17 +205,49 @@ class WebViewSessionManager(private val appContext: Context) {
         }
     }
 
+    fun updatePrivacySettings(darkMode: Boolean, thirdPartyCookies: Boolean) {
+        val changed = webDarkModeEnabled != darkMode || thirdPartyCookiesEnabled != thirdPartyCookies
+        webDarkModeEnabled = darkMode
+        thirdPartyCookiesEnabled = thirdPartyCookies
+        if (!changed && pool.isEmpty() && activePopup == null) return
+        val store = if (checkMultiProfileSupported()) {
+            runCatching { ProfileStore.getInstance() }.getOrNull()
+        } else {
+            null
+        }
+        pool.values.forEach { managed ->
+            applyDarkModeSetting(managed.webView.settings)
+            runCatching {
+                store?.getOrCreateProfile(managed.profileName)
+                    ?.cookieManager
+                    ?.setAcceptThirdPartyCookies(managed.webView, thirdPartyCookiesEnabled)
+            }
+        }
+        activePopup?.let { popup ->
+            applyDarkModeSetting(popup.webView.settings)
+            runCatching {
+                store?.getOrCreateProfile(popup.profileName)
+                    ?.cookieManager
+                    ?.setAcceptThirdPartyCookies(popup.webView, thirdPartyCookiesEnabled)
+            }
+        }
+    }
+
     fun getOrCreateWebView(
         accountId: Long,
         profileName: String,
         initialUrl: String,
         protectedAccountIds: Set<Long> = emptySet(),
+        desktopMode: Boolean = false,
     ): WebViewAcquireResult {
         if (!checkMultiProfileSupported()) {
             return WebViewAcquireResult(webView = null, evictedAccountId = null)
         }
 
         pool[accountId]?.let { existing ->
+            if (existing.desktopMode != desktopMode) {
+                applyDesktopModeInternal(existing, desktopMode, reload = false)
+            }
             publishActiveIds()
             return WebViewAcquireResult(webView = existing.webView, evictedAccountId = null)
         }
@@ -203,24 +259,29 @@ class WebViewSessionManager(private val appContext: Context) {
             if (evictCandidate != null) {
                 evictedId = evictCandidate.key
                 if (activePopup?.accountId == evictedId) closePopup()
+                if (_snapshot.value.findState?.accountId == evictedId) clearFind(evictedId)
+                if (fullscreenAccountId == evictedId) exitFullscreen()
                 destroyWebViewInstance(evictCandidate.value.webView)
                 pool.remove(evictedId)
             }
         }
 
         val wrapper = MutableContextWrapper(activityContext ?: appContext)
-        val webView = createIsolatedWebView(
+        val created = createIsolatedWebView(
             contextWrapper = wrapper,
             accountId = accountId,
             profileName = profileName,
             initialUrl = initialUrl,
+            desktopMode = desktopMode,
         ) ?: return WebViewAcquireResult(webView = null, evictedAccountId = evictedId)
 
         pool[accountId] = ManagedWebView(
             accountId = accountId,
             profileName = profileName,
             contextWrapper = wrapper,
-            webView = webView,
+            webView = created.first,
+            mobileUserAgent = created.second,
+            desktopMode = desktopMode,
         )
 
         updatePageState(accountId) {
@@ -234,8 +295,61 @@ class WebViewSessionManager(private val appContext: Context) {
         }
         publishActiveIds()
 
-        webView.loadUrl(initialUrl)
-        return WebViewAcquireResult(webView = webView, evictedAccountId = evictedId)
+        created.first.loadUrl(initialUrl)
+        return WebViewAcquireResult(webView = created.first, evictedAccountId = evictedId)
+    }
+
+    fun setDesktopMode(accountId: Long, enabled: Boolean) {
+        val managed = pool[accountId] ?: return
+        applyDesktopModeInternal(managed, enabled, reload = true)
+    }
+
+    private fun applyDesktopModeInternal(managed: ManagedWebView, enabled: Boolean, reload: Boolean) {
+        managed.desktopMode = enabled
+        managed.webView.settings.apply {
+            userAgentString = if (enabled) DESKTOP_USER_AGENT else managed.mobileUserAgent
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        if (reload) {
+            updatePageState(managed.accountId) { it.copy(errorKind = null, errorDetail = null, isLoading = true) }
+            managed.webView.reload()
+        }
+    }
+
+    fun findInPage(accountId: Long, query: String) {
+        val wv = pool[accountId]?.webView ?: return
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            wv.clearMatches()
+            _snapshot.update { it.copy(findState = FindInPageState(accountId = accountId, query = "")) }
+            return
+        }
+        _snapshot.update {
+            it.copy(findState = FindInPageState(accountId = accountId, query = trimmed, activeMatchOrdinal = 0, totalMatches = 0))
+        }
+        wv.findAllAsync(trimmed)
+    }
+
+    fun findNext(accountId: Long, forward: Boolean) {
+        val wv = pool[accountId]?.webView ?: return
+        wv.findNext(forward)
+    }
+
+    fun clearFind(accountId: Long? = null) {
+        val targetId = accountId ?: _snapshot.value.findState?.accountId
+        if (targetId != null) {
+            pool[targetId]?.webView?.clearMatches()
+        }
+        _snapshot.update { it.copy(findState = null) }
+    }
+
+    fun exitFullscreen() {
+        val cb = customViewCallback
+        customViewCallback = null
+        fullscreenAccountId = null
+        _customFullscreenView.value = null
+        runCatching { cb?.onCustomViewHidden() }
     }
 
     fun getPopupWebView(accountId: Long): WebView? {
@@ -278,11 +392,15 @@ class WebViewSessionManager(private val appContext: Context) {
         accountId: Long,
         profileName: String,
         targetUrl: String,
+        protectedAccountIds: Set<Long> = emptySet(),
+        desktopMode: Boolean = false,
     ): WebViewAcquireResult {
         if (activePopup?.accountId == accountId) closePopup()
+        if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
+        if (fullscreenAccountId == accountId) exitFullscreen()
         pool.remove(accountId)?.let { destroyWebViewInstance(it.webView) }
         publishActiveIds()
-        return getOrCreateWebView(accountId, profileName, targetUrl)
+        return getOrCreateWebView(accountId, profileName, targetUrl, protectedAccountIds, desktopMode)
     }
 
     fun goBack(accountId: Long): Boolean {
@@ -311,7 +429,13 @@ class WebViewSessionManager(private val appContext: Context) {
     /**
      * Loads a validated login/magic link directly inside the given account's isolated profile.
      */
-    fun loadUrlInAccount(accountId: Long, profileName: String, url: String) {
+    fun loadUrlInAccount(
+        accountId: Long,
+        profileName: String,
+        url: String,
+        protectedAccountIds: Set<Long> = emptySet(),
+        desktopMode: Boolean = false,
+    ) {
         val managed = pool[accountId]
         if (managed != null) {
             updatePageState(accountId) {
@@ -325,7 +449,7 @@ class WebViewSessionManager(private val appContext: Context) {
             }
             managed.webView.loadUrl(url)
         } else {
-            getOrCreateWebView(accountId, profileName, url)
+            getOrCreateWebView(accountId, profileName, url, protectedAccountIds, desktopMode)
         }
     }
 
@@ -335,6 +459,8 @@ class WebViewSessionManager(private val appContext: Context) {
      */
     fun hibernateAccount(accountId: Long) {
         if (activePopup?.accountId == accountId) closePopup()
+        if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
+        if (fullscreenAccountId == accountId) exitFullscreen()
         pendingBlobTokens.entries.removeIf { it.value.accountId == accountId }
         pool.remove(accountId)?.let { managed ->
             destroyWebViewInstance(managed.webView)
@@ -433,8 +559,12 @@ class WebViewSessionManager(private val appContext: Context) {
         accountId: Long,
         profileName: String,
         reloadAfterUrl: String? = null,
+        protectedAccountIds: Set<Long> = emptySet(),
+        desktopMode: Boolean = false,
     ): ProfileCleanupResult {
         if (activePopup?.accountId == accountId) closePopup()
+        if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
+        if (fullscreenAccountId == accountId) exitFullscreen()
         pendingBlobTokens.entries.removeIf { it.value.accountId == accountId }
 
         if (!checkMultiProfileSupported()) {
@@ -480,13 +610,15 @@ class WebViewSessionManager(private val appContext: Context) {
 
         if (reloadAfterUrl != null) {
             // Re-open fresh isolated profile on the app login page after logout.
-            getOrCreateWebView(accountId, profileName, reloadAfterUrl)
+            getOrCreateWebView(accountId, profileName, reloadAfterUrl, protectedAccountIds, desktopMode)
         }
 
         return if (deleted) ProfileCleanupResult.FULLY_DELETED else ProfileCleanupResult.DATA_CLEARED_ONLY
     }
 
     fun destroyAll() {
+        exitFullscreen()
+        clearFind()
         closePopup()
         pendingBlobTokens.clear()
         pool.values.forEach { destroyWebViewInstance(it.webView) }
@@ -500,7 +632,8 @@ class WebViewSessionManager(private val appContext: Context) {
         accountId: Long,
         profileName: String,
         initialUrl: String,
-    ): WebView? {
+        desktopMode: Boolean = false,
+    ): Pair<WebView, String>? {
         return runCatching {
             val webView = WebView(contextWrapper)
             // CRITICAL: assign the isolated profile BEFORE any navigation or storage access.
@@ -509,13 +642,29 @@ class WebViewSessionManager(private val appContext: Context) {
             WebViewCompat.setProfile(webView, profile.name)
 
             profile.cookieManager.setAcceptCookie(true)
-            profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
+            profile.cookieManager.setAcceptThirdPartyCookies(webView, thirdPartyCookiesEnabled)
 
-            configureSecureSettings(webView, allowMultipleWindows = true)
+            val mobileUa = configureSecureSettings(webView, allowMultipleWindows = true, desktopMode = desktopMode)
             webView.addJavascriptInterface(
                 BlobDownloadBridge(accountId = accountId, fromPopup = false),
                 BLOB_BRIDGE_NAME,
             )
+
+            webView.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                _snapshot.update { state ->
+                    val current = state.findState
+                    if (current?.accountId == accountId) {
+                        state.copy(
+                            findState = current.copy(
+                                activeMatchOrdinal = activeMatchOrdinal,
+                                totalMatches = numberOfMatches,
+                            ),
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
 
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -562,6 +711,24 @@ class WebViewSessionManager(private val appContext: Context) {
                         resultMsg = resultMsg,
                     )
                 }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    if (_customFullscreenView.value != null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    customViewCallback = callback
+                    fullscreenAccountId = accountId
+                    _customFullscreenView.value = view
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreen()
+                }
             }
 
             attachDownloadListener(
@@ -580,6 +747,10 @@ class WebViewSessionManager(private val appContext: Context) {
                     val scheme = uri.scheme?.lowercase().orEmpty()
                     // Permit HTTPS navigation strictly inside the same isolated profile.
                     if (scheme == "https") return false
+                    // Confirm mailto/tel/sms/http before handing off to an external app.
+                    if (UrlValidator.isConfirmableExternalScheme(scheme)) {
+                        onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                    }
                     return true
                 }
 
@@ -654,6 +825,8 @@ class WebViewSessionManager(private val appContext: Context) {
                 ): Boolean {
                     Log.w(TAG, "Render process gone for accountId=$accountId")
                     if (activePopup?.accountId == accountId) closePopup()
+                    if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
+                    if (fullscreenAccountId == accountId) exitFullscreen()
                     pool.remove(accountId)
                     runCatching {
                         (view?.parent as? ViewGroup)?.removeView(view)
@@ -671,7 +844,7 @@ class WebViewSessionManager(private val appContext: Context) {
                 }
             }
 
-            webView
+            Pair(webView, mobileUa)
         }.onFailure { err ->
             Log.e(TAG, "Gagal membuat WebView terisolasi untuk profil $profileName", err)
         }.getOrNull()
@@ -694,9 +867,9 @@ class WebViewSessionManager(private val appContext: Context) {
             WebViewCompat.setProfile(popupWebView, profile.name)
 
             profile.cookieManager.setAcceptCookie(true)
-            profile.cookieManager.setAcceptThirdPartyCookies(popupWebView, true)
+            profile.cookieManager.setAcceptThirdPartyCookies(popupWebView, thirdPartyCookiesEnabled)
 
-            configureSecureSettings(popupWebView, allowMultipleWindows = false)
+            configureSecureSettings(popupWebView, allowMultipleWindows = false, desktopMode = false)
             popupWebView.addJavascriptInterface(
                 BlobDownloadBridge(accountId = accountId, fromPopup = true),
                 BLOB_BRIDGE_NAME,
@@ -750,6 +923,24 @@ class WebViewSessionManager(private val appContext: Context) {
                     }
                     return handler.invoke(accountId, filePathCallback, fileChooserParams)
                 }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    if (_customFullscreenView.value != null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    customViewCallback = callback
+                    fullscreenAccountId = accountId
+                    _customFullscreenView.value = view
+                }
+
+                override fun onHideCustomView() {
+                    exitFullscreen()
+                }
             }
 
             attachDownloadListener(
@@ -764,8 +955,13 @@ class WebViewSessionManager(private val appContext: Context) {
                     view: WebView?,
                     request: WebResourceRequest?,
                 ): Boolean {
-                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                    return scheme != "https"
+                    val uri: Uri = request?.url ?: return true
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    if (scheme == "https") return false
+                    if (UrlValidator.isConfirmableExternalScheme(scheme)) {
+                        onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                    }
+                    return true
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -852,13 +1048,24 @@ class WebViewSessionManager(private val appContext: Context) {
         }.getOrDefault(false)
     }
 
+    private fun applyDarkModeSetting(settings: WebSettings) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, webDarkModeEnabled)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureSecureSettings(webView: WebView, allowMultipleWindows: Boolean) {
+    private fun configureSecureSettings(
+        webView: WebView,
+        allowMultipleWindows: Boolean,
+        desktopMode: Boolean,
+    ): String {
         webView.setBackgroundColor(Color.parseColor("#262A33"))
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        var mobileUa = ""
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -874,14 +1081,12 @@ class WebViewSessionManager(private val appContext: Context) {
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, true)
-            }
+            applyDarkModeSetting(this)
             // Remove "; wv" token so standard web apps render reliably without OAuth user-agent quirks.
-            if (!userAgentString.isNullOrBlank()) {
-                userAgentString = userAgentString.replace("; wv", "")
-            }
+            mobileUa = userAgentString.orEmpty().replace("; wv", "")
+            userAgentString = if (desktopMode) DESKTOP_USER_AGENT else mobileUa
         }
+        return mobileUa
     }
 
     private fun attachDownloadListener(
@@ -919,6 +1124,14 @@ class WebViewSessionManager(private val appContext: Context) {
         }
     }
 
+    private fun needsLegacyStoragePermission(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return false
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) != PackageManager.PERMISSION_GRANTED
+    }
+
     private fun startHttpsDownload(
         safeUrl: String,
         userAgent: String?,
@@ -926,6 +1139,18 @@ class WebViewSessionManager(private val appContext: Context) {
         mimetype: String?,
         profileName: String,
     ) {
+        if (needsLegacyStoragePermission()) {
+            val requester = onStoragePermissionNeeded
+            if (requester != null) {
+                requester.invoke {
+                    startHttpsDownload(safeUrl, userAgent, contentDisposition, mimetype, profileName)
+                }
+            } else {
+                onDownloadEvent?.invoke(DownloadEvent.Failed(sanitizeFileName(URLUtil.guessFileName(safeUrl, contentDisposition, mimetype))))
+            }
+            return
+        }
+
         val fileName = sanitizeFileName(URLUtil.guessFileName(safeUrl, contentDisposition, mimetype))
         runCatching {
             val request = DownloadManager.Request(Uri.parse(safeUrl)).apply {
@@ -967,6 +1192,18 @@ class WebViewSessionManager(private val appContext: Context) {
         accountId: Long,
         fromPopup: Boolean,
     ) {
+        if (needsLegacyStoragePermission()) {
+            val requester = onStoragePermissionNeeded
+            if (requester != null) {
+                requester.invoke {
+                    startBlobDownload(webView, blobUrl, contentDisposition, mimetype, accountId, fromPopup)
+                }
+            } else {
+                onDownloadEvent?.invoke(DownloadEvent.Failed(sanitizeFileName(URLUtil.guessFileName(blobUrl, contentDisposition, mimetype))))
+            }
+            return
+        }
+
         // Strictly allow blob: downloads only from the currently active account.
         if (isAccountActive?.invoke(accountId) != true) {
             onDownloadEvent?.invoke(DownloadEvent.Unsupported)
@@ -1213,22 +1450,15 @@ class WebViewSessionManager(private val appContext: Context) {
         }
     }
 
-    private fun sanitizeFileName(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("[\\r\\n\\t\\x00-\\x1F]"), "_")
-            .replace('/', '_')
-            .replace('\\', '_')
-            .replace("..", "_")
-            .trim()
-            .take(120)
-        return cleaned.ifBlank { "unduhan_${System.currentTimeMillis()}" }
-    }
+    private fun sanitizeFileName(raw: String): String = SharedFileCache.sanitizeFileName(raw)
 
     private data class ManagedWebView(
         val accountId: Long,
         val profileName: String,
         val contextWrapper: MutableContextWrapper,
         val webView: WebView,
+        val mobileUserAgent: String,
+        var desktopMode: Boolean = false,
     )
 
     private data class ManagedPopup(
@@ -1253,6 +1483,8 @@ class WebViewSessionManager(private val appContext: Context) {
         private const val MAX_BLOB_BYTES = 25 * 1024 * 1024 // 25 MB
         private const val MAX_BLOB_BASE64_LENGTH = 36 * 1024 * 1024
         private const val BLOB_TOKEN_TTL_MS = 30_000L
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         /**
          * Shared JS function that returns innerText ONLY from an explicit, visible Usage

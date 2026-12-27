@@ -26,9 +26,32 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_KEEP_ALIVE_ENABLED] ?: false
     }
 
+    /**
+     * Defaults ON when App Lock is enabled unless explicitly configured by the user.
+     */
+    val flagSecureEnabled: Flow<Boolean> = context.sessionPrefsDataStore.data.map { prefs ->
+        val explicit = prefs[KEY_FLAG_SECURE_CONFIGURED] ?: false
+        if (explicit) {
+            prefs[KEY_FLAG_SECURE_ENABLED] ?: false
+        } else {
+            prefs[KEY_APP_LOCK_ENABLED] ?: false
+        }
+    }
+
+    val webDarkModeEnabled: Flow<Boolean> = context.sessionPrefsDataStore.data.map { prefs ->
+        prefs[KEY_WEB_DARK_MODE] ?: true
+    }
+
+    val thirdPartyCookiesEnabled: Flow<Boolean> = context.sessionPrefsDataStore.data.map { prefs ->
+        prefs[KEY_THIRD_PARTY_COOKIES] ?: true
+    }
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.sessionPrefsDataStore.edit { prefs ->
             prefs[KEY_APP_LOCK_ENABLED] = enabled
+            if (enabled && prefs[KEY_FLAG_SECURE_CONFIGURED] != true) {
+                prefs[KEY_FLAG_SECURE_ENABLED] = true
+            }
         }
     }
 
@@ -38,8 +61,31 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setFlagSecureEnabled(enabled: Boolean) {
+        context.sessionPrefsDataStore.edit { prefs ->
+            prefs[KEY_FLAG_SECURE_CONFIGURED] = true
+            prefs[KEY_FLAG_SECURE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setWebDarkModeEnabled(enabled: Boolean) {
+        context.sessionPrefsDataStore.edit { prefs ->
+            prefs[KEY_WEB_DARK_MODE] = enabled
+        }
+    }
+
+    suspend fun setThirdPartyCookiesEnabled(enabled: Boolean) {
+        context.sessionPrefsDataStore.edit { prefs ->
+            prefs[KEY_THIRD_PARTY_COOKIES] = enabled
+        }
+    }
+
     companion object {
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_KEEP_ALIVE_ENABLED = booleanPreferencesKey("keep_alive_enabled")
+        private val KEY_FLAG_SECURE_ENABLED = booleanPreferencesKey("flag_secure_enabled")
+        private val KEY_FLAG_SECURE_CONFIGURED = booleanPreferencesKey("flag_secure_configured")
+        private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
+        private val KEY_THIRD_PARTY_COOKIES = booleanPreferencesKey("third_party_cookies_enabled")
     }
 }

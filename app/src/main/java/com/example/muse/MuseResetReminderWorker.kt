@@ -66,7 +66,7 @@ class MuseResetReminderWorker(
         )
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_session_switcher)
             .setContentTitle(applicationContext.getString(R.string.muse_notif_title))
             .setContentText(applicationContext.getString(R.string.muse_notif_body, accountName))
             .setContentIntent(openPending)
@@ -116,6 +116,50 @@ class MuseResetReminderWorker(
 
         fun cancel(context: Context, accountId: Long) {
             WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(accountId))
+        }
+
+        fun showTestNotification(context: Context, accountName: String): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return false
+            }
+
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.muse_notif_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = context.getString(R.string.muse_notif_channel_desc)
+                }
+                manager.createNotificationChannel(channel)
+            }
+
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openPending = PendingIntent.getActivity(
+                context,
+                999,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_session_switcher)
+                .setContentTitle(context.getString(R.string.muse_test_notif_title))
+                .setContentText(context.getString(R.string.muse_test_notif_body, accountName))
+                .setContentIntent(openPending)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+
+            manager.notify(NOTIF_ID_BASE + 999, notification)
+            return true
         }
     }
 }

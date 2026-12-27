@@ -69,6 +69,7 @@ fun MuseUsageScreen(
     onCheckUsage: (AccountSessionItem) -> Unit,
     onOpenAccount: (Long) -> Unit,
     onAddMuseAccount: () -> Unit,
+    onTestResetNotification: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val museAccounts = uiState.museSessionsSortedByReset
@@ -164,6 +165,38 @@ fun MuseUsageScreen(
                     onCheckUsage = { onCheckUsage(item) },
                     onOpen = { onOpenAccount(item.account.id) },
                 )
+            }
+        }
+
+        item(key = "test_notification") {
+            NeuPressable(
+                onClick = onTestResetNotification,
+                cornerRadius = 14.dp,
+                fillColor = NeuAccentContainer,
+                borderColor = NeuAccent.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("muse_test_notif_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.NotificationsActive,
+                        contentDescription = null,
+                        tint = NeuAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.muse_test_notif_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NeuAccent,
+                    )
+                }
             }
         }
 

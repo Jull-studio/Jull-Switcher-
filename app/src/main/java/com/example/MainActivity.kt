@@ -39,6 +39,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -69,6 +84,7 @@ class MainActivity : FragmentActivity() {
     private val viewModel: SessionViewModel by viewModels()
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingStorageDownloadAction: (() -> Unit)? = null
     private var suppressNextBackgroundLock = false
     private var promptActive = false
 
@@ -118,10 +134,37 @@ class MainActivity : FragmentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        suppressNextBackgroundLock = false
         if (!granted) {
+            viewModel.setKeepAliveEnabled(false, silent = true)
             viewModel.notifyMessage(getString(R.string.msg_notif_permission_denied))
+        } else {
+            viewModel.setKeepAliveEnabled(true)
         }
-        viewModel.setKeepAliveEnabled(true)
+    }
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        suppressNextBackgroundLock = false
+        val action = pendingStorageDownloadAction
+        pendingStorageDownloadAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            viewModel.notifyMessage(getString(R.string.msg_storage_permission_denied))
+        }
+    }
+
+    private val testNotifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        suppressNextBackgroundLock = false
+        if (granted) {
+            viewModel.triggerTestResetNotification()
+        } else {
+            viewModel.notifyMessage(getString(R.string.muse_test_notif_denied))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,8 +183,15 @@ class MainActivity : FragmentActivity() {
                 viewModel.webViewManager.onFileChooserRequested = { accountId, callback, params ->
                     launchSystemFileChooser(accountId, callback, params)
                 }
+                viewModel.webViewManager.onStoragePermissionNeeded = { onGranted ->
+                    pendingStorageDownloadAction = onGranted
+                    suppressNextBackgroundLock = true
+                    storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
                 onDispose {
                     viewModel.webViewManager.onFileChooserRequested = null
+                    viewModel.webViewManager.onStoragePermissionNeeded = null
+                    pendingStorageDownloadAction = null
                     pendingFileCallback?.onReceiveValue(null)
                     pendingFileCallback = null
                     viewModel.webViewManager.detachActivity()
@@ -151,11 +201,18 @@ class MainActivity : FragmentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_RESUME -> viewModel.refreshAuthStatus()
+                        Lifecycle.Event.ON_RESUME -> {
+                            suppressNextBackgroundLock = false
+                            viewModel.refreshAuthStatus()
+                        }
                         Lifecycle.Event.ON_STOP -> {
                             viewModel.flushCookies()
-                            if (!suppressNextBackgroundLock && !isChangingConfigurations && !promptActive) {
-                                viewModel.onAppBackgrounded()
+                            if (!isChangingConfigurations && !promptActive) {
+                                if (suppressNextBackgroundLock) {
+                                    suppressNextBackgroundLock = false
+                                } else {
+                                    viewModel.onAppBackgrounded()
+                                }
                             }
                         }
                         else -> Unit
@@ -170,6 +227,7 @@ class MainActivity : FragmentActivity() {
                     viewModel = viewModel,
                     onRequestUnlock = { triggerBiometricUnlock() },
                     onToggleKeepAlive = { enabled -> handleKeepAliveToggle(enabled) },
+                    onTestResetNotification = { handleTestResetNotification() },
                     onExportBackup = {
                         suppressNextBackgroundLock = true
                         exportBackupLauncher.launch("session_switcher_backup.json")
@@ -178,8 +236,71 @@ class MainActivity : FragmentActivity() {
                         suppressNextBackgroundLock = true
                         importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
+                    onCopyCleanUrl = { cleanUrl -> copyCleanUrl(cleanUrl) },
+                    onShareCleanUrl = { cleanUrl -> shareCleanUrl(cleanUrl) },
+                    onOpenExternalLink = { url -> launchExternalLinkSafely(url) },
+                    onApplyFlagSecure = { enabled -> applyFlagSecure(enabled) },
                 )
             }
+        }
+    }
+
+    private fun applyFlagSecure(enabled: Boolean) {
+        if (enabled) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE,
+            )
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun handleTestResetNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                suppressNextBackgroundLock = true
+                testNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        viewModel.triggerTestResetNotification()
+    }
+
+    private fun copyCleanUrl(cleanUrl: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("url", cleanUrl))
+        viewModel.notifyMessage(getString(R.string.msg_url_copied))
+    }
+
+    private fun shareCleanUrl(cleanUrl: String) {
+        suppressNextBackgroundLock = true
+        runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, cleanUrl)
+            }
+            startActivity(Intent.createChooser(sendIntent, getString(R.string.menu_share_url)))
+        }.onFailure {
+            suppressNextBackgroundLock = false
+            viewModel.notifyMessage(getString(R.string.msg_external_link_failed))
+        }
+    }
+
+    private fun launchExternalLinkSafely(url: String) {
+        suppressNextBackgroundLock = true
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }.onFailure {
+            suppressNextBackgroundLock = false
+            viewModel.notifyMessage(getString(R.string.msg_external_link_failed))
         }
     }
 
@@ -200,6 +321,7 @@ class MainActivity : FragmentActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                suppressNextBackgroundLock = true
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
@@ -335,11 +457,34 @@ private fun SessionSwitcherRoot(
     viewModel: SessionViewModel,
     onRequestUnlock: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
+    onTestResetNotification: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onCopyCleanUrl: (String) -> Unit,
+    onShareCleanUrl: (String) -> Unit,
+    onOpenExternalLink: (String) -> Unit,
+    onApplyFlagSecure: (Boolean) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val fullscreenView by viewModel.customFullscreenView.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val localView = LocalView.current
+
+    LaunchedEffect(uiState.securityState.flagSecureEnabled) {
+        onApplyFlagSecure(uiState.securityState.flagSecureEnabled)
+    }
+
+    LaunchedEffect(fullscreenView) {
+        val window = (localView.context as? Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, localView)
+        if (fullscreenView != null) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
@@ -353,7 +498,11 @@ private fun SessionSwitcherRoot(
         }
     }
 
-    BackHandler(enabled = !uiState.securityState.isLocked && uiState.selectedTab != DockTab.SESSIONS) {
+    BackHandler(enabled = fullscreenView != null) {
+        viewModel.exitFullscreen()
+    }
+
+    BackHandler(enabled = fullscreenView == null && !uiState.securityState.isLocked && uiState.selectedTab != DockTab.SESSIONS) {
         viewModel.selectDockTab(DockTab.SESSIONS)
     }
 
@@ -428,6 +577,12 @@ private fun SessionSwitcherRoot(
                             onGetPopupWebView = viewModel::getPopupWebView,
                             onPopupBack = viewModel::goBackInPopup,
                             onClosePopup = viewModel::closePopup,
+                            onToggleDesktopMode = viewModel::toggleDesktopMode,
+                            onCopyCleanUrl = onCopyCleanUrl,
+                            onShareCleanUrl = onShareCleanUrl,
+                            onFindInPage = viewModel::findInPage,
+                            onFindNext = viewModel::findNext,
+                            onClearFind = { viewModel.clearFind() },
                             onNotify = viewModel::notifyMessage,
                         )
 
@@ -437,6 +592,7 @@ private fun SessionSwitcherRoot(
                             onCheckUsage = viewModel::startCheckMuseUsage,
                             onOpenAccount = viewModel::selectAccountTab,
                             onAddMuseAccount = viewModel::openAddMuseAccount,
+                            onTestResetNotification = onTestResetNotification,
                         )
 
                         DockTab.ACCOUNTS -> ManageAccountsScreen(
@@ -462,6 +618,9 @@ private fun SessionSwitcherRoot(
                             onToggleAppLock = viewModel::setAppLockEnabled,
                             onLockNow = viewModel::lockNowIfEnabled,
                             onToggleKeepAlive = onToggleKeepAlive,
+                            onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                            onToggleWebDarkMode = viewModel::setWebDarkModeEnabled,
+                            onToggleThirdPartyCookies = viewModel::setThirdPartyCookiesEnabled,
                         )
                     }
 
@@ -471,6 +630,61 @@ private fun SessionSwitcherRoot(
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
+            }
+        }
+    }
+
+    val activeFullscreenView = fullscreenView
+    if (activeFullscreenView != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color.Black),
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    FrameLayout(context).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        (activeFullscreenView.parent as? ViewGroup)?.removeView(activeFullscreenView)
+                        addView(
+                            activeFullscreenView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                    }
+                },
+                update = { container ->
+                    if (activeFullscreenView.parent !== container) {
+                        (activeFullscreenView.parent as? ViewGroup)?.removeView(activeFullscreenView)
+                        container.removeAllViews()
+                        container.addView(
+                            activeFullscreenView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                    }
+                },
+            )
+            IconButton(
+                onClick = { viewModel.exitFullscreen() },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .background(NeuBase.copy(alpha = 0.72f), CircleShape),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.fullscreen_exit_desc),
+                    tint = NeuTextPrimary,
+                )
             }
         }
     }
@@ -533,6 +747,17 @@ private fun SessionSwitcherRoot(
                     viewModel.selectShareTarget(dialog.payload, target)
                 },
                 onDismiss = viewModel::dismissDialog,
+            )
+
+            is AppDialogState.ConfirmExternalLink -> ConfirmDestructiveDialog(
+                title = stringResource(R.string.confirm_external_link_title),
+                body = stringResource(R.string.confirm_external_link_body, dialog.scheme, dialog.url),
+                confirmLabel = stringResource(R.string.confirm_external_link_action),
+                onDismiss = viewModel::dismissDialog,
+                onConfirm = {
+                    viewModel.dismissDialog()
+                    onOpenExternalLink(dialog.url)
+                },
             )
         }
     }

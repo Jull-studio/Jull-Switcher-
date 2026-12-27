@@ -136,6 +136,38 @@ class MuseUsageParserTest {
     }
 
     @Test
+    fun parse_dateWithTimeFormats_englishAndIndonesian() {
+        val now = utcMillis(2026, Calendar.DECEMBER, 29, 10, 0)
+
+        val en = MuseUsageParser.parse("Resets Jan 15, 2027 at 9:00 AM", nowMs = now, timeZone = utc)
+        assertEquals("Jan 15, 2027 at 9:00 AM", en.resetText)
+        assertEquals(utcMillis(2027, Calendar.JANUARY, 15, 9, 0), en.resetEpochMs)
+
+        val id = MuseUsageParser.parse("Tanggal reset: 15 Januari pukul 09:00", nowMs = now, timeZone = utc)
+        assertEquals("15 Januari pukul 09:00", id.resetText)
+        assertEquals(utcMillis(2027, Calendar.JANUARY, 15, 9, 0), id.resetEpochMs)
+
+        val isoTime = MuseUsageParser.parse("Reset 2027-02-01 14:30", nowMs = now, timeZone = utc)
+        assertEquals("2027-02-01 14:30", isoTime.resetText)
+        assertEquals(utcMillis(2027, Calendar.FEBRUARY, 1, 14, 30), isoTime.resetEpochMs)
+    }
+
+    @Test
+    fun parse_remainingPercent_neverReadAsUsedPercent() {
+        val p1 = MuseUsageParser.parse("Usage: 60% remaining", nowMs = 1_000L, timeZone = utc)
+        assertNull(p1.usedPercent)
+
+        val p2 = MuseUsageParser.parse("40% of quota remaining", nowMs = 1_000L, timeZone = utc)
+        assertNull(p2.usedPercent)
+
+        val p3 = MuseUsageParser.parse("Usage\n35% tersisa", nowMs = 1_000L, timeZone = utc)
+        assertNull(p3.usedPercent)
+
+        val p4 = MuseUsageParser.parse("Usage: 25% of limit remaining\n75% used", nowMs = 1_000L, timeZone = utc)
+        assertEquals(75, p4.usedPercent)
+    }
+
+    @Test
     fun parse_unparseableResetText_keepsLiteralWithoutInventingEpoch() {
         val result = MuseUsageParser.parse("Resets next billing cycle", nowMs = 1_000L, timeZone = utc)
         assertEquals("Resets next billing cycle", result.resetText)

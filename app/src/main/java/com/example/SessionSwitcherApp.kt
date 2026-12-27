@@ -4,6 +4,7 @@ import android.app.Application
 import com.example.data.AppPreferences
 import com.example.data.SessionDatabase
 import com.example.data.SessionRepository
+import com.example.data.SharedFileCache
 import com.example.webview.WebViewSessionManager
 
 class SessionSwitcherApp : Application() {
@@ -18,6 +19,7 @@ class SessionSwitcherApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        SharedFileCache.cleanupOldFiles(this)
         val database = SessionDatabase.getInstance(this)
         repository = SessionRepository(database.sessionDao())
         preferences = AppPreferences(this)

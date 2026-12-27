@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [WebAppEntity::class, AccountEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class SessionDatabase : RoomDatabase() {
@@ -19,7 +19,7 @@ abstract class SessionDatabase : RoomDatabase() {
         @Volatile
         private var instance: SessionDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE accounts ADD COLUMN usage_percent INTEGER")
                 db.execSQL("ALTER TABLE accounts ADD COLUMN usage_reset_text TEXT")
@@ -30,6 +30,12 @@ abstract class SessionDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN desktop_mode INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): SessionDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -37,7 +43,7 @@ abstract class SessionDatabase : RoomDatabase() {
                     SessionDatabase::class.java,
                     "session_switcher.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

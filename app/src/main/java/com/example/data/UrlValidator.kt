@@ -1,12 +1,54 @@
 package com.example.data
 
-import android.net.Uri
+import java.net.URI
+import java.util.Locale
 
 /**
- * Validates and normalizes web app URLs. Only HTTPS URLs are permitted so login
- * sessions never travel over cleartext HTTP.
+ * Pure-Kotlin URL validation, extraction, and privacy-sanitization utilities.
+ * Only HTTPS URLs are permitted inside isolated WebView sessions so login cookies never
+ * travel over cleartext HTTP.
  */
 object UrlValidator {
+
+    private val HTTPS_URL_IN_TEXT_REGEX = Regex("""https://[^\s<>"'\[\]]+""", RegexOption.IGNORE_CASE)
+
+    private val LOGIN_PATH_KEYWORDS = listOf(
+        "login",
+        "log-in",
+        "signin",
+        "sign-in",
+        "auth",
+        "oauth",
+        "magic",
+        "verify",
+        "callback",
+        "sso",
+        "reset-password",
+        "forgot-password",
+        "authorize",
+        "session/new",
+    )
+
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "token",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "code",
+        "state",
+        "nonce",
+        "magic",
+        "otp",
+        "jwt",
+        "session",
+        "sessionid",
+        "sig",
+        "signature",
+        "key",
+        "apikey",
+        "api_key",
+    )
+
     fun normalizeAndValidate(rawInput: String): String? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
@@ -18,25 +60,79 @@ object UrlValidator {
             else -> "https://$trimmed"
         }
 
-        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase() ?: return null
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "https") return null
 
         val host = uri.host?.trim().orEmpty()
         if (host.isEmpty() || !host.contains('.') || host.contains(' ')) return null
 
-        return uri.toString()
+        return uri.toASCIIString()
+    }
+
+    /**
+     * Extracts the first valid HTTPS URL embedded inside a sentence or message,
+     * trimming common trailing punctuation like periods, commas, or closing parentheses.
+     */
+    fun extractFirstHttpsUrl(text: String): String? {
+        if (text.isBlank()) return null
+        for (match in HTTPS_URL_IN_TEXT_REGEX.findAll(text)) {
+            var candidate = match.value.trimEnd('.', ',', ';', ':', '!', '?')
+            // Trim unbalanced trailing ')' (common in "(https://example.com)").
+            while (candidate.endsWith(')') && candidate.count { it == ')' } > candidate.count { it == '(' }) {
+                candidate = candidate.dropLast(1)
+            }
+            val validated = normalizeAndValidate(candidate)
+            if (validated != null) return validated
+        }
+        return null
+    }
+
+    /**
+     * Strips query parameters (?...) and fragment (#...) so copied/shared URLs never leak tokens.
+     */
+    fun stripQueryAndFragment(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "https") return null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        val port = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
+        val path = uri.rawPath.orEmpty()
+        return "https://$host$port$path"
+    }
+
+    /**
+     * Returns true when the URL likely represents a login/magic-link/OAuth callback page so
+     * Copy/Share URL controls stay disabled to prevent accidental credential/link leaks.
+     */
+    fun isLikelyLoginUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return true
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return true
+        val path = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
+        if (LOGIN_PATH_KEYWORDS.any { path.contains(it) }) return true
+
+        val query = uri.rawQuery.orEmpty().lowercase(Locale.ROOT)
+        if (query.isNotEmpty()) {
+            val keys = query.split('&').map { it.substringBefore('=') }
+            if (keys.any { SENSITIVE_QUERY_KEYS.contains(it) }) return true
+        }
+        return false
     }
 
     fun extractHost(url: String): String {
-        return runCatching { Uri.parse(url).host.orEmpty() }
+        return runCatching { URI(url.trim()).host.orEmpty() }
             .getOrDefault("")
             .removePrefix("www.")
     }
 
     fun isSafeWebUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
         return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+    }
+
+    fun isConfirmableExternalScheme(scheme: String?): Boolean {
+        return scheme?.lowercase(Locale.ROOT) in setOf("mailto", "tel", "sms", "http")
     }
 }

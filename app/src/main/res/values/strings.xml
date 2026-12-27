@@ -14,7 +14,6 @@
     <string name="action_delete">Hapus</string>
     <string name="action_close">Tutup</string>
     <string name="action_open">Buka</string>
-    <string name="action_confirm">Konfirmasi</string>
     <string name="action_back">Kembali</string>
     <string name="action_forward">Maju</string>
     <string name="action_reload">Muat ulang</string>
@@ -33,16 +32,13 @@
     <string name="sessions_manage_apps">Kelola Aplikasi</string>
     <string name="sessions_open_limit_info">%1$d / 4 tab aktif</string>
     <string name="sessions_isolated_badge">Profil terpisah</string>
-    <string name="sessions_loading">Memuat halaman…</string>
     <string name="sessions_error_title">Halaman gagal dimuat</string>
     <string name="sessions_error_ssl">Koneksi HTTPS tidak aman diblokir demi keamanan akun.</string>
     <string name="sessions_error_renderer">Proses WebView berhenti. Ketuk Muat ulang untuk membuka kembali.</string>
     <string name="sessions_retry">Coba Lagi</string>
-    <string name="sessions_logout_short">Keluar</string>
 
     <!-- Tab -->
     <string name="tab_add_account">Tambah akun baru</string>
-    <string name="tab_active_indicator">Tab aktif</string>
 
     <!-- Layar Kelola Aplikasi & Akun -->
     <string name="manage_title">Aplikasi &amp; Akun</string>
@@ -55,7 +51,6 @@
     <string name="manage_account_count_format">%1$d akun</string>
     <string name="manage_account_active_now">Aktif di memori</string>
     <string name="manage_account_saved">Profil tersimpan</string>
-    <string name="manage_profile_prefix">Profil: %1$s</string>
 
     <!-- Dialog Aplikasi -->
     <string name="dialog_app_add_title">Tambah Aplikasi Web</string>
@@ -109,8 +104,6 @@
     <string name="status_rule_2_body">Tidak ada password yang disimpan dan tidak ada perpindahan akun otomatis.</string>
     <string name="status_rule_3_title">Tanpa Cookie Tercampur</string>
     <string name="status_rule_3_body">Jika MULTI_PROFILE tidak didukung, pembukaan sesi ditahan demi privasi.</string>
-    <string name="status_roadmap_title">Cakupan Tahap 1</string>
-    <string name="status_roadmap_body">Profil terpisah, kelola aplikasi &amp; akun, login manual, serta pindah tab tanpa memuat ulang (maksimal 4 aktif).</string>
 
     <!-- Pesan Snackbar -->
     <string name="msg_app_added">Aplikasi “%1$s” ditambahkan.</string>
@@ -172,14 +165,9 @@
     <string name="msg_lock_cancelled">Verifikasi dibatalkan. Ketuk Buka Kunci untuk mencoba lagi.</string>
     <string name="msg_lock_error">Verifikasi gagal: %1$s</string>
     <string name="msg_lock_cannot_enable">Aktifkan PIN, pola, atau biometrik di Pengaturan perangkat terlebih dahulu.</string>
-    <string name="status_roadmap_tahap2_title">Cakupan Aktif (Tahap 1–2)</string>
-    <string name="status_roadmap_tahap2_body">Profil terpisah, kelola aplikasi &amp; akun, label &amp; warna akun, kunci biometrik/PIN, upload/download terisolasi, serta kolom tempel link login.</string>
 
     <!-- Tahap 3: Mode Ganda -->
     <string name="dual_mode_toggle">Mode ganda</string>
-    <string name="dual_mode_on">Mode ganda aktif</string>
-    <string name="dual_mode_off">Mode ganda nonaktif</string>
-    <string name="dual_mode_divider_desc">Geser pembatas atas dan bawah</string>
     <string name="dual_mode_pick_bottom">Pilih akun bawah</string>
     <string name="dual_mode_need_second_title">Perlu akun kedua</string>
     <string name="dual_mode_need_second_body">Tambahkan minimal dua akun untuk menampilkan dua sesi atas-bawah secara bersamaan.</string>
@@ -198,7 +186,8 @@
     <string name="fgs_status_stopped">Tidak aktif</string>
     <string name="msg_fgs_started">Layanan latar belakang aktif.</string>
     <string name="msg_fgs_stopped">Layanan latar belakang dihentikan.</string>
-    <string name="msg_notif_permission_denied">Izin notifikasi ditolak; layanan tetap dijaga saat aplikasi terbuka.</string>
+    <string name="msg_fgs_start_failed">Tidak dapat memulai layanan latar belakang saat ini. Coba lagi saat aplikasi terbuka.</string>
+    <string name="msg_notif_permission_denied">Izin notifikasi ditolak; layanan latar belakang tetap nonaktif.</string>
 
     <!-- Tahap 3: Hibernasi Manual -->
     <string name="action_hibernate">Hibernasi</string>
@@ -234,9 +223,6 @@
     <string name="msg_backup_import_invalid">File backup tidak valid atau bukan format Session Switcher.</string>
     <string name="msg_backup_import_failed">Gagal membaca file backup JSON.</string>
 
-    <string name="status_roadmap_tahap3_title">Cakupan Aktif (Tahap 1–3)</string>
-    <string name="status_roadmap_tahap3_body">Profil terpisah, kelola aplikasi &amp; akun, label &amp; warna, kunci biometrik/PIN, upload/download, tempel link login, mode ganda, foreground service, hibernasi manual, bagikan ke akun, dan backup JSON.</string>
-
     <!-- Tahap 4: Usage Muse -->
     <string name="nav_muse">Muse</string>
     <string name="muse_check_usage">Cek usage</string>
@@ -247,7 +233,6 @@
     <string name="muse_label_percent">Terpakai</string>
     <string name="muse_label_reset">Tanggal reset</string>
     <string name="muse_label_tokens">Sisa token</string>
-    <string name="muse_label_last_checked">Terakhir dicek</string>
     <string name="muse_reminder_scheduled">Pengingat reset aktif</string>
     <string name="muse_summary_title">Ringkasan Usage Muse</string>
     <string name="muse_summary_subtitle">Urut dari jadwal reset terdekat. Semua data dibaca lokal di perangkat.</string>
@@ -276,4 +261,46 @@
     <string name="popup_close_desc">Tutup jendela popup</string>
     <string name="msg_download_saved">Unduhan “%1$s” disimpan ke folder Download.</string>
     <string name="msg_download_blob_too_large">File terlalu besar untuk diunduh (maks. 25 MB).</string>
+
+    <!-- Tahap 4: Share Cache, Storage API 24-28 & Link Eksternal -->
+    <string name="confirm_external_link_title">Buka Link Eksternal?</string>
+    <string name="confirm_external_link_body">Tautan %1$s akan dibuka di aplikasi lain di luar profil terisolasi:\n%2$s</string>
+    <string name="confirm_external_link_action">Buka</string>
+    <string name="msg_external_link_failed">Tidak ada aplikasi yang dapat membuka tautan ini.</string>
+    <string name="msg_storage_permission_denied">Izin penyimpanan diperlukan di Android 7–9 untuk menyimpan unduhan.</string>
+    <string name="msg_share_file_too_large">%1$d file dilewati karena melewati batas ukuran (maks. 25 MB/file).</string>
+    <string name="msg_share_file_copy_failed">%1$d file gagal disalin dari aplikasi pengirim.</string>
+
+    <!-- Tahap 5: Privasi, Uji Notifikasi, Menu Sesi & Pencarian -->
+    <string name="muse_test_notif_title">Uji Pengingat Reset Muse</string>
+    <string name="muse_test_notif_body">Contoh notifikasi pengingat untuk akun “%1$s”. Pengingat asli akan muncul saat tanggal reset tiba.</string>
+    <string name="muse_test_notif_button">Uji notifikasi reset</string>
+    <string name="muse_test_notif_sent">Notifikasi uji reset dikirim.</string>
+    <string name="muse_test_notif_denied">Izin notifikasi ditolak; tidak dapat mengirim notifikasi uji.</string>
+
+    <string name="privacy_section_title">Privasi &amp; WebView</string>
+    <string name="flag_secure_title">Lindungi layar (FLAG_SECURE)</string>
+    <string name="flag_secure_subtitle">Cegah tangkapan layar dan pratinjau aplikasi di daftar terbaru. Otomatis aktif saat Kunci Aplikasi dinyalakan, bisa dimatikan.</string>
+    <string name="web_dark_mode_title">Mode gelap halaman web</string>
+    <string name="web_dark_mode_subtitle">Terapkan penyesuaian gelap algoritmik pada halaman web yang mendukungnya.</string>
+    <string name="third_party_cookies_title">Cookie pihak ketiga</string>
+    <string name="third_party_cookies_subtitle">Diperlukan oleh beberapa alur login SSO/OAuth. Cookie tetap terisolasi per profil akun.</string>
+
+    <string name="session_menu_desc">Menu sesi</string>
+    <string name="menu_desktop_mode">Mode Desktop</string>
+    <string name="menu_copy_url">Salin URL</string>
+    <string name="menu_share_url">Bagikan URL</string>
+    <string name="menu_find_in_page">Cari di halaman</string>
+    <string name="msg_url_copied">URL bersih (tanpa query/fragment) disalin.</string>
+    <string name="msg_desktop_mode_on">Mode Desktop aktif untuk “%1$s”.</string>
+    <string name="msg_desktop_mode_off">Mode Mobile aktif untuk “%1$s”.</string>
+
+    <string name="find_placeholder">Cari teks di halaman…</string>
+    <string name="find_prev_desc">Hasil sebelumnya</string>
+    <string name="find_next_desc">Hasil berikutnya</string>
+    <string name="find_count_format">%1$d/%2$d</string>
+
+    <string name="search_accounts_placeholder">Cari akun…</string>
+    <string name="filter_all_apps">Semua</string>
+    <string name="fullscreen_exit_desc">Keluar layar penuh</string>
 </resources>

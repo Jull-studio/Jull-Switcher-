@@ -80,4 +80,7 @@ interface SessionDao {
         checkedAtMs: Long,
         reminderScheduled: Boolean,
     )
+
+    @Query("UPDATE accounts SET desktop_mode = :enabled WHERE id = :accountId")
+    suspend fun updateDesktopMode(accountId: Long, enabled: Boolean)
 }
