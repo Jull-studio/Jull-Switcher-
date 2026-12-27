@@ -1,4 +1,4 @@
-# Session Switcher
+# Jull Switcher
 
 Aplikasi Android (Kotlin + Jetpack Compose) untuk mengelola banyak akun pribadi di beberapa aplikasi web (seperti **Muse** `https://muse.ai` dan **Claude** `https://claude.ai`) dalam satu tempat, dengan **isolasi profil WebView penuh** untuk setiap akun.
 

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Session Switcher</string>
+    <string name="app_name">Jull Switcher</string>
 
     <!-- Navigasi Dockbar -->
     <string name="nav_sessions">Sesi</string>
@@ -22,7 +22,7 @@
 
     <!-- Peringatan Multi-Profile -->
     <string name="warning_multi_profile_title">Multi-Profil WebView Tidak Didukung</string>
-    <string name="warning_multi_profile_body">Versi Android System WebView di perangkat ini belum mendukung fitur MULTI_PROFILE. Demi keamanan privasi, Session Switcher tidak akan membuka beberapa akun dengan cookie yang tercampur. Perbarui Android System WebView di Play Store lalu buka ulang aplikasi.</string>
+    <string name="warning_multi_profile_body">Versi Android System WebView di perangkat ini belum mendukung fitur MULTI_PROFILE. Demi keamanan privasi, Jull Switcher tidak akan membuka beberapa akun dengan cookie yang tercampur. Perbarui Android System WebView di Play Store lalu buka ulang aplikasi.</string>
     <string name="warning_multi_profile_badge">Isolasi tidak aktif</string>
 
     <!-- Layar Sesi -->
@@ -68,7 +68,7 @@
     <string name="dialog_account_app_label">Pilih aplikasi web</string>
     <string name="dialog_account_name_label">Nama akun</string>
     <string name="dialog_account_name_placeholder">Contoh: Akun Pribadi, Akun Utama</string>
-    <string name="dialog_account_privacy_note">Session Switcher tidak pernah menyimpan kata sandi. Anda login langsung di halaman web pada profil WebView terpisah.</string>
+    <string name="dialog_account_privacy_note">Jull Switcher tidak pernah menyimpan kata sandi. Anda login langsung di halaman web pada profil WebView terpisah.</string>
     <string name="error_account_name_empty">Nama akun wajib diisi.</string>
     <string name="error_account_app_required">Pilih aplikasi web terlebih dahulu.</string>
 
@@ -155,10 +155,10 @@
     <string name="lock_status_available">Siap digunakan</string>
     <string name="lock_status_not_enrolled">Belum ada biometrik atau PIN perangkat yang aktif.</string>
     <string name="lock_status_unavailable">Perangkat tidak mendukung kunci biometrik maupun PIN.</string>
-    <string name="lock_screen_title">Session Switcher Terkunci</string>
+    <string name="lock_screen_title">Jull Switcher Terkunci</string>
     <string name="lock_screen_subtitle">Verifikasi dengan biometrik atau PIN perangkat untuk membuka sesi akun Anda.</string>
     <string name="lock_unlock_button">Buka Kunci</string>
-    <string name="lock_prompt_title">Buka Session Switcher</string>
+    <string name="lock_prompt_title">Buka Jull Switcher</string>
     <string name="lock_prompt_subtitle">Gunakan biometrik atau PIN perangkat Anda</string>
     <string name="msg_lock_enabled">Kunci aplikasi diaktifkan.</string>
     <string name="msg_lock_disabled">Kunci aplikasi dinonaktifkan.</string>
@@ -175,7 +175,7 @@
     <!-- Tahap 3: Foreground Service & Notifikasi -->
     <string name="fgs_channel_name">Sesi WebView Aktif</string>
     <string name="fgs_channel_desc">Notifikasi saat layanan penjaga sesi aktif menjaga hingga 4 tab WebView tetap terbuka.</string>
-    <string name="fgs_notification_title">Session Switcher aktif</string>
+    <string name="fgs_notification_title">Jull Switcher aktif</string>
     <string name="fgs_notification_body">%1$d sesi akun terbuka di memori (maks. 4)</string>
     <string name="fgs_action_open">Buka</string>
     <string name="fgs_action_stop">Hentikan</string>
@@ -220,7 +220,7 @@
     <string name="msg_backup_export_failed">Gagal menyimpan file backup JSON.</string>
     <string name="msg_backup_imported">Backup dipulihkan: %1$d aplikasi baru, %2$d akun baru.</string>
     <string name="msg_backup_imported_skipped">Dipulihkan: %1$d aplikasi baru, %2$d akun baru (%3$d dilewati).</string>
-    <string name="msg_backup_import_invalid">File backup tidak valid atau bukan format Session Switcher.</string>
+    <string name="msg_backup_import_invalid">File backup tidak valid atau bukan format Jull Switcher.</string>
     <string name="msg_backup_import_failed">Gagal membaca file backup JSON.</string>
 
     <!-- Tahap 4: Usage Muse -->

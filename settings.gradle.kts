@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Session Switcher"
+rootProject.name = "Jull Switcher"
 
 include(":app")
