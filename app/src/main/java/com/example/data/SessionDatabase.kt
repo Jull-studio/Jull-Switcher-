@@ -8,12 +8,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [WebAppEntity::class, AccountEntity::class],
-    version = 3,
+    entities = [WebAppEntity::class, AccountEntity::class, PromptTemplateEntity::class],
+    version = 6,
     exportSchema = false,
 )
 abstract class SessionDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
+    abstract fun promptTemplateDao(): PromptTemplateDao
 
     companion object {
         @Volatile
@@ -36,6 +37,49 @@ abstract class SessionDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN usage_last_check_failed INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN login_status TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                // Seed sequential sort_order per app preserving creation order.
+                val rowsByApp = LinkedHashMap<Long, MutableList<Long>>()
+                db.query("SELECT id, app_id FROM accounts ORDER BY app_id ASC, created_at ASC, id ASC").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(0)
+                        val appId = cursor.getLong(1)
+                        rowsByApp.getOrPut(appId) { mutableListOf() }.add(id)
+                    }
+                }
+                rowsByApp.values.forEach { accountIds ->
+                    accountIds.forEachIndexed { index, accountId ->
+                        db.execSQL("UPDATE accounts SET sort_order = $index WHERE id = $accountId")
+                    }
+                }
+            }
+        }
+
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS prompt_templates (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): SessionDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -43,7 +87,13 @@ abstract class SessionDatabase : RoomDatabase() {
                     SessionDatabase::class.java,
                     "session_switcher.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                    )
                     .build()
                     .also { instance = it }
             }

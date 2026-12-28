@@ -30,7 +30,7 @@
     <string name="sessions_empty_body">Tambahkan akun pribadi pada aplikasi web seperti Muse atau Claude. Setiap akun berjalan di profil WebView terpisah.</string>
     <string name="sessions_add_account">Tambah Akun</string>
     <string name="sessions_manage_apps">Kelola Aplikasi</string>
-    <string name="sessions_open_limit_info">%1$d / 4 tab aktif</string>
+    <string name="sessions_open_limit_info">%1$d / %2$d tab aktif</string>
     <string name="sessions_isolated_badge">Profil terpisah</string>
     <string name="sessions_error_title">Halaman gagal dimuat</string>
     <string name="sessions_error_ssl">Koneksi HTTPS tidak aman diblokir demi keamanan akun.</string>
@@ -94,7 +94,7 @@
     <string name="status_supported">Didukung</string>
     <string name="status_unsupported">Tidak didukung</string>
     <string name="status_active_tabs_label">WebView aktif saat ini</string>
-    <string name="status_active_tabs_value">%1$d dari maksimal 4</string>
+    <string name="status_active_tabs_value">%1$d dari maksimal %2$d</string>
     <string name="status_total_accounts_label">Total akun terdaftar</string>
     <string name="status_total_apps_label">Total aplikasi web</string>
     <string name="status_rules_title">Prinsip Keamanan</string>
@@ -113,7 +113,7 @@
     <string name="msg_account_updated">Akun “%1$s” diperbarui.</string>
     <string name="msg_account_deleted">Akun “%1$s” dan data profilnya dihapus.</string>
     <string name="msg_account_logged_out">Data login “%1$s” berhasil dihapus.</string>
-    <string name="msg_account_evicted">Tab paling lama diistirahatkan (batas 4 aktif). Login tetap tersimpan.</string>
+    <string name="msg_account_evicted">Tab paling lama diistirahatkan (batas %1$d aktif). Login tetap tersimpan.</string>
     <string name="msg_profile_cleanup_partial">Data cookie &amp; cache dibersihkan; profil akan dihapus saat restart jika masih dipakai sistem.</string>
 
     <!-- Tahap 2: Label & Warna Akun -->
@@ -174,14 +174,14 @@
 
     <!-- Tahap 3: Foreground Service & Notifikasi -->
     <string name="fgs_channel_name">Sesi WebView Aktif</string>
-    <string name="fgs_channel_desc">Notifikasi saat layanan penjaga sesi aktif menjaga hingga 4 tab WebView tetap terbuka.</string>
+    <string name="fgs_channel_desc">Notifikasi saat layanan penjaga sesi aktif menjaga tab WebView tetap terbuka.</string>
     <string name="fgs_notification_title">Jull Switcher aktif</string>
-    <string name="fgs_notification_body">%1$d sesi akun terbuka di memori (maks. 4)</string>
+    <string name="fgs_notification_body">%1$d sesi akun terbuka di memori (maks. %2$d)</string>
     <string name="fgs_action_open">Buka</string>
     <string name="fgs_action_stop">Hentikan</string>
     <string name="fgs_section_title">Layanan Latar Belakang</string>
     <string name="fgs_toggle_title">Pertahankan sesi aktif (foreground service)</string>
-    <string name="fgs_toggle_subtitle">Menampilkan notifikasi agar maksimal 4 WebView tidak mudah ditutup sistem saat pindah aplikasi.</string>
+    <string name="fgs_toggle_subtitle">Menampilkan notifikasi agar tab WebView tidak mudah ditutup sistem saat pindah aplikasi.</string>
     <string name="fgs_status_running">Berjalan (%1$d tab aktif)</string>
     <string name="fgs_status_stopped">Tidak aktif</string>
     <string name="msg_fgs_started">Layanan latar belakang aktif.</string>
@@ -325,7 +325,7 @@
     <string name="settings_flag_secure_title">Blokir screenshot</string>
     <string name="settings_flag_secure_desc">Cegah tangkapan layar dan pratinjau aplikasi di daftar terbaru.</string>
     <string name="settings_keep_alive_title">Tetap aktif di latar</string>
-    <string name="settings_keep_alive_desc">Jaga hingga 4 tab tetap terbuka lewat notifikasi saat pindah aplikasi.</string>
+    <string name="settings_keep_alive_desc">Jaga hingga %1$d tab tetap terbuka lewat notifikasi saat pindah aplikasi.</string>
     <string name="settings_keep_alive_desc_running">Aktif menjaga %1$d tab agar tidak mudah ditutup sistem.</string>
     <string name="settings_web_dark_mode_title">Mode gelap halaman web</string>
     <string name="settings_web_dark_mode_desc">Terapkan tampilan gelap pada halaman web yang mendukungnya.</string>
@@ -339,4 +339,113 @@
     <string name="about_status_section_title">Status &amp; Statistik</string>
     <string name="about_webview_version_label">Versi WebView</string>
     <string name="about_active_sessions_label">Sesi aktif</string>
+
+    <!-- Audit: Lock fail-closed, cleanup retry, backup limit, usage failure, loading, TalkBack -->
+    <string name="loading_sessions">Memuat sesi…</string>
+    <string name="lock_unavailable_title">Kunci Perangkat Belum Aktif</string>
+    <string name="lock_unavailable_body">Kunci aplikasi aktif, tetapi PIN, pola, atau biometrik perangkat belum tersedia. Demi keamanan, sesi tetap terkunci. Aktifkan kunci layar di Pengaturan perangkat untuk membuka kembali.</string>
+    <string name="lock_open_settings_button">Buka Pengaturan Keamanan</string>
+
+    <string name="cleanup_pending_title">Pembersihan profil belum tuntas</string>
+    <string name="cleanup_pending_body">Data profil “%1$s” belum berhasil dibersihkan sepenuhnya. Ketuk Coba lagi untuk membersihkan ulang.</string>
+    <string name="action_retry">Coba lagi</string>
+
+    <string name="msg_backup_too_large">Ukuran file backup terlalu besar (maks. 2 MB).</string>
+    <string name="msg_save_failed">Gagal menyimpan perubahan. Silakan coba lagi.</string>
+
+    <string name="muse_check_failed_badge">Gagal dicek</string>
+    <string name="muse_check_failed_with_time">Gagal dicek · data %1$s</string>
+    <string name="muse_msg_check_failed_kept">Gagal membaca usage baru. Data lama dan pengingat tetap disimpan.</string>
+
+    <string name="manage_app_menu_desc">Menu aplikasi %1$s</string>
+    <string name="manage_account_menu_desc">Menu akun %1$s</string>
+    <string name="manage_add_account_for_app_desc">Tambah akun untuk %1$s</string>
+    <string name="action_open_account_desc">Buka akun %1$s</string>
+    <string name="muse_check_usage_for_desc">Cek usage %1$s</string>
+    <string name="muse_show_tokens_desc">Tampilkan detail token</string>
+    <string name="muse_hide_tokens_desc">Sembunyikan detail token</string>
+    <string name="dual_divider_drag_desc">Geser untuk mengatur tinggi panel ganda</string>
+    <string name="popup_back_desc">Kembali di jendela login</string>
+    <string name="popup_reload_desc">Muat ulang jendela login</string>
+    <string name="session_tab_desc_active">%1$s, %2$s, aktif</string>
+    <string name="session_tab_desc_inactive">%1$s, %2$s</string>
+
+    <!-- Tahap 1: Backup Sesi Terenkripsi -->
+    <string name="encrypted_backup_export_action">Ekspor sesi terenkripsi…</string>
+    <string name="encrypted_backup_import_action">Impor sesi terenkripsi…</string>
+    <string name="encrypted_backup_auth_title_export">Verifikasi Ekspor Terenkripsi</string>
+    <string name="encrypted_backup_auth_title_import">Verifikasi Impor Terenkripsi</string>
+    <string name="encrypted_backup_auth_subtitle">Konfirmasi biometrik atau PIN perangkat sebelum memproses backup sesi.</string>
+    <string name="encrypted_backup_auth_required">Aktifkan PIN, pola, atau biometrik perangkat terlebih dahulu untuk memakai backup sesi terenkripsi.</string>
+    <string name="encrypted_backup_dialog_export_title">Ekspor Sesi Terenkripsi</string>
+    <string name="encrypted_backup_dialog_import_title">Impor Sesi Terenkripsi</string>
+    <string name="encrypted_backup_dialog_export_note">Cookie hanya diambil dari domain aplikasi dan domain login (HTTPS), lalu dienkripsi AES-256-GCM + PBKDF2. Kata sandi tidak pernah disimpan.</string>
+    <string name="encrypted_backup_dialog_import_note">Sesi akan diimpor ke profil baru yang terpisah. Domain cookie divalidasi ulang dan file rusak ditolak. Kata sandi tidak pernah disimpan.</string>
+    <string name="encrypted_backup_passphrase_label">Kata sandi (min. 12 karakter)</string>
+    <string name="encrypted_backup_passphrase_confirm_label">Ulangi kata sandi</string>
+    <string name="encrypted_backup_error_short">Kata sandi minimal 12 karakter.</string>
+    <string name="encrypted_backup_error_mismatch">Konfirmasi kata sandi tidak cocok.</string>
+    <string name="encrypted_backup_show_passphrase">Tampilkan kata sandi</string>
+    <string name="encrypted_backup_hide_passphrase">Sembunyikan kata sandi</string>
+    <string name="encrypted_backup_continue">Lanjutkan</string>
+    <string name="encrypted_backup_processing">Memproses backup terenkripsi…</string>
+    <string name="msg_encrypted_backup_exported">Backup sesi terenkripsi disimpan (%1$d akun, %2$d domain cookie).</string>
+    <string name="msg_encrypted_backup_export_failed">Gagal menyimpan file backup sesi terenkripsi.</string>
+    <string name="msg_encrypted_backup_imported">Sesi terenkripsi dipulihkan ke profil baru (%1$d akun, %2$d cookie).</string>
+    <string name="msg_encrypted_backup_wrong_pass">Kata sandi salah atau file backup sudah rusak/diubah.</string>
+    <string name="msg_encrypted_backup_invalid">Format file backup sesi terenkripsi tidak valid.</string>
+    <string name="msg_encrypted_backup_too_large">Ukuran file backup terenkripsi terlalu besar (maks. 4 MB).</string>
+    <string name="msg_encrypted_backup_unsupported">Perangkat belum mendukung MULTI_PROFILE untuk backup sesi terenkripsi.</string>
+
+    <!-- Tahap 2: Status Login & Urutan Akun -->
+    <string name="login_status_needs_login">Perlu login</string>
+    <string name="login_status_unknown">Belum diketahui</string>
+    <string name="reorder_handle_desc">Tahan lalu geser untuk mengurutkan akun %1$s</string>
+    <string name="reorder_move_up">Geser ke atas</string>
+    <string name="reorder_move_down">Geser ke bawah</string>
+    <string name="msg_accounts_reordered">Urutan akun disimpan.</string>
+
+    <!-- Tahap 3: Pintasan Layar Utama & Template Pertanyaan -->
+    <string name="action_create_shortcut">Buat pintasan</string>
+    <string name="shortcut_disabled_deleted">Akun telah dihapus</string>
+    <string name="msg_shortcut_requested">Permintaan pintasan untuk “%1$s” dikirim ke layar utama.</string>
+    <string name="msg_shortcut_unsupported">Peluncur perangkat ini belum mendukung pintasan layar utama.</string>
+    <string name="msg_shortcut_account_missing">Akun pintasan sudah dihapus.</string>
+
+    <string name="templates_menu_title">Template pertanyaan</string>
+    <string name="templates_settings_desc">Simpan, ubah, dan salin template prompt tanpa mengirim otomatis.</string>
+    <string name="templates_sheet_title">Template Pertanyaan</string>
+    <string name="templates_sheet_note">Hanya menyalin ke papan klip; tidak pernah mengirim otomatis.</string>
+    <string name="templates_empty_title">Belum ada template</string>
+    <string name="templates_empty_body">Simpan pertanyaan yang sering dipakai agar mudah disalin kapan saja.</string>
+    <string name="templates_add_button">Tambah Template</string>
+    <string name="templates_dialog_add_title">Tambah Template</string>
+    <string name="templates_dialog_edit_title">Ubah Template</string>
+    <string name="templates_title_label">Judul template</string>
+    <string name="templates_content_label">Isi pertanyaan</string>
+    <string name="templates_error_title_empty">Judul template wajib diisi.</string>
+    <string name="templates_error_content_empty">Isi template wajib diisi.</string>
+    <string name="templates_copy_action">Salin</string>
+    <string name="templates_delete_confirm_title">Hapus Template?</string>
+    <string name="templates_delete_confirm_body">Template “%1$s” akan dihapus permanen.</string>
+    <string name="msg_template_added">Template “%1$s” disimpan.</string>
+    <string name="msg_template_updated">Template “%1$s” diperbarui.</string>
+    <string name="msg_template_deleted">Template “%1$s” dihapus.</string>
+    <string name="msg_template_copied">Template disalin ke papan klip.</string>
+
+    <!-- Tahap 4: Hibernasi Semua & Batas Sesi Aktif -->
+    <string name="action_hibernate_all_app">Hibernasi semua</string>
+    <string name="confirm_hibernate_app_title">Hibernasi Semua Akun %1$s?</string>
+    <string name="confirm_hibernate_app_body">%2$d akun %1$s akan diistirahatkan untuk menghemat RAM dan baterai. Login dan cookie tidak akan dihapus.</string>
+    <string name="confirm_hibernate_app_action">Hibernasi Semua</string>
+    <string name="msg_app_hibernated_all">%1$d akun “%2$s” dihibernasi. Login tetap tersimpan.</string>
+
+    <string name="settings_session_limit_title">Batas sesi aktif</string>
+    <string name="settings_session_limit_value">%1$d tab</string>
+    <string name="settings_session_limit_desc">Menentukan jumlah maksimal WebView yang tetap terbuka di memori (1–20).</string>
+    <string name="settings_session_limit_ram_warning">Peringatan: di atas 6 tab aktif dapat meningkatkan pemakaian RAM dan baterai secara signifikan.</string>
+    <string name="settings_session_limit_dual_disabled_note">Mode ganda otomatis nonaktif saat batas sesi aktif diatur ke 1.</string>
+    <string name="dual_mode_disabled_limit_one">Mode ganda (nonaktif: batas 1)</string>
+    <string name="msg_session_limit_lowered">Batas sesi aktif menjadi %1$d. %2$d akun paling lama tidak dipakai dihibernasi.</string>
+    <string name="msg_dual_mode_disabled_by_limit">Mode ganda dinonaktifkan karena batas sesi aktif = 1.</string>
 </resources>

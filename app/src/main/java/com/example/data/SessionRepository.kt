@@ -5,9 +5,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
+import kotlinx.coroutines.flow.map
+
 class SessionRepository(private val dao: SessionDao) {
 
-    val appsWithAccounts: Flow<List<AppWithAccounts>> = dao.observeAppsWithAccounts()
+    val appsWithAccounts: Flow<List<AppWithAccounts>> = dao.observeAppsWithAccounts().map { groups ->
+        groups.map { group ->
+            group.copy(
+                accounts = group.accounts.sortedWith(
+                    compareBy<AccountEntity>({ it.sortOrder }, { it.createdAt }, { it.id }),
+                ),
+            )
+        }
+    }
 
     val apps: Flow<List<WebAppEntity>> = dao.observeApps()
 
@@ -22,7 +32,10 @@ class SessionRepository(private val dao: SessionDao) {
         }
     }
 
-    suspend fun ensureStarterApps() {
+    suspend fun getAppCount(): Int = dao.getAppCount()
+
+    suspend fun ensureStarterApps(alreadySeeded: Boolean = false) {
+        if (alreadySeeded) return
         if (dao.getAppCount() == 0) {
             val now = System.currentTimeMillis()
             dao.insertApps(
@@ -72,7 +85,10 @@ class SessionRepository(private val dao: SessionDao) {
         displayName: String,
         label: String = "",
         colorHex: String = "#7DA2FF",
+        desktopMode: Boolean = false,
+        loginStatus: String = AccountLoginStatus.UNKNOWN,
     ): AccountEntity {
+        val existingCount = dao.getAccountsForApp(appId).size
         val uniqueProfile = "acct_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val entity = AccountEntity(
             appId = appId,
@@ -80,9 +96,28 @@ class SessionRepository(private val dao: SessionDao) {
             profileName = uniqueProfile,
             label = label.trim(),
             colorHex = colorHex,
+            desktopMode = desktopMode,
+            sortOrder = existingCount,
+            loginStatus = loginStatus,
         )
         val id = dao.insertAccount(entity)
         return entity.copy(id = id)
+    }
+
+    suspend fun ensureAppForImport(name: String, normalizedUrl: String): Long {
+        val existing = dao.observeApps().first().firstOrNull {
+            it.url.trimEnd('/').equals(normalizedUrl.trimEnd('/'), ignoreCase = true)
+        }
+        return existing?.id ?: addApp(name, normalizedUrl)
+    }
+
+    suspend fun reorderAccounts(orderedAccountIds: List<Long>) {
+        if (orderedAccountIds.isEmpty()) return
+        dao.updateAccountSortOrders(orderedAccountIds)
+    }
+
+    suspend fun updateAccountLoginStatus(accountId: Long, status: String) {
+        dao.updateLoginStatus(accountId, status)
     }
 
     suspend fun updateAccountDetails(
@@ -120,6 +155,7 @@ class SessionRepository(private val dao: SessionDao) {
         remainingTokens: String?,
         checkedAtMs: Long,
         reminderScheduled: Boolean,
+        checkFailed: Boolean = false,
     ) {
         dao.updateAccountUsage(
             accountId = accountId,
@@ -129,7 +165,12 @@ class SessionRepository(private val dao: SessionDao) {
             remainingTokens = remainingTokens,
             checkedAtMs = checkedAtMs,
             reminderScheduled = reminderScheduled,
+            checkFailed = checkFailed,
         )
+    }
+
+    suspend fun markUsageCheckFailed(accountId: Long, failed: Boolean) {
+        dao.markUsageCheckFailed(accountId, failed)
     }
 
     suspend fun updateAccountDesktopMode(accountId: Long, enabled: Boolean) {

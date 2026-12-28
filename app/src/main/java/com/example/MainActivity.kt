@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.activity.SystemBarStyle
@@ -48,9 +50,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.lifecycle.lifecycleScope
 import com.example.data.AccountSessionItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.core.content.ContextCompat
 import android.content.ClipData
@@ -74,6 +87,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.security.AppLockHelper
+import com.example.security.DeviceAuthStatus
+import com.example.security.OneShotLockSuppressor
+import com.example.shortcut.AccountShortcutManager
 import com.example.ui.AppDialogState
 import com.example.ui.DockTab
 import com.example.ui.PendingSharePayload
@@ -81,7 +97,10 @@ import com.example.ui.SessionViewModel
 import com.example.ui.components.AccountEditDialog
 import com.example.ui.components.AppEditDialog
 import com.example.ui.components.ConfirmDestructiveDialog
+import com.example.ui.components.EncryptedBackupPassphraseDialog
 import com.example.ui.components.FloatingDockBar
+import com.example.ui.components.PromptTemplateEditDialog
+import com.example.ui.components.PromptTemplatesDialog
 import com.example.ui.components.ShareToAccountDialog
 import com.example.ui.screens.LockScreenOverlay
 import com.example.ui.screens.ManageAccountsScreen
@@ -93,19 +112,21 @@ import com.example.ui.theme.NeuBase
 import com.example.ui.theme.NeuSurfaceElevated
 import com.example.ui.theme.NeuTextPrimary
 import com.example.ui.theme.SessionSwitcherTheme
+import java.util.Arrays
 
 class MainActivity : FragmentActivity() {
     private val viewModel: SessionViewModel by viewModels()
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingStorageDownloadAction: (() -> Unit)? = null
-    private var suppressNextBackgroundLock = false
+    private var pendingEncryptedPassphrase: CharArray? = null
+    private val lockSuppressor = OneShotLockSuppressor()
     private var promptActive = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         val callback = pendingFileCallback
         pendingFileCallback = null
         if (callback == null) return@registerForActivityResult
@@ -117,38 +138,65 @@ class MainActivity : FragmentActivity() {
     private val exportBackupLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         if (uri == null) return@registerForActivityResult
         val (json, appCount, accountCount) = viewModel.buildBackupExportJson()
-        runCatching {
-            contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(json.toByteArray(Charsets.UTF_8))
-                stream.flush()
-            } ?: error("Output stream null")
-            viewModel.notifyMessage(getString(R.string.msg_backup_exported, appCount, accountCount))
-        }.onFailure {
-            viewModel.notifyMessage(getString(R.string.msg_backup_export_failed))
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("Output stream null")
+                    true
+                }.getOrDefault(false)
+            }
+            if (saved) {
+                viewModel.notifyMessage(getString(R.string.msg_backup_exported, appCount, accountCount))
+            } else {
+                viewModel.notifyMessage(getString(R.string.msg_backup_export_failed))
+            }
         }
     }
 
     private val importBackupLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: error("Input stream null")
-            viewModel.importBackupJson(content)
-        }.onFailure {
-            viewModel.notifyMessage(getString(R.string.msg_backup_import_failed))
+        viewModel.importBackupFromUri(uri)
+    }
+
+    private val exportEncryptedBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        lockSuppressor.clear()
+        val pass = takePendingEncryptedPassphrase()
+        if (uri == null || pass == null) {
+            if (pass != null) Arrays.fill(pass, '\u0000')
+            viewModel.dismissDialog()
+            return@registerForActivityResult
         }
+        viewModel.exportEncryptedSessionBackup(uri, pass)
+    }
+
+    private val importEncryptedBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        lockSuppressor.clear()
+        val pass = takePendingEncryptedPassphrase()
+        if (uri == null || pass == null) {
+            if (pass != null) Arrays.fill(pass, '\u0000')
+            viewModel.dismissDialog()
+            return@registerForActivityResult
+        }
+        viewModel.importEncryptedSessionBackup(uri, pass)
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         if (!granted) {
             viewModel.setKeepAliveEnabled(false, silent = true)
             viewModel.notifyMessage(getString(R.string.msg_notif_permission_denied))
@@ -160,7 +208,7 @@ class MainActivity : FragmentActivity() {
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         val action = pendingStorageDownloadAction
         pendingStorageDownloadAction = null
         if (granted) {
@@ -173,7 +221,7 @@ class MainActivity : FragmentActivity() {
     private val testNotifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        suppressNextBackgroundLock = false
+        lockSuppressor.clear()
         if (granted) {
             viewModel.triggerTestResetNotification()
         } else {
@@ -187,6 +235,7 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.parseColor("#262A33")),
             navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#262A33")),
         )
+        handleShortcutIntent(intent)
         handleIncomingShareIntent(intent)
 
         setContent {
@@ -199,7 +248,7 @@ class MainActivity : FragmentActivity() {
                 }
                 viewModel.webViewManager.onStoragePermissionNeeded = { onGranted ->
                     pendingStorageDownloadAction = onGranted
-                    suppressNextBackgroundLock = true
+                    lockSuppressor.suppress(SystemClock.elapsedRealtime())
                     storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 }
                 onDispose {
@@ -216,15 +265,15 @@ class MainActivity : FragmentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_RESUME -> {
-                            suppressNextBackgroundLock = false
+                            lockSuppressor.clear()
                             viewModel.refreshAuthStatus()
                         }
                         Lifecycle.Event.ON_STOP -> {
                             viewModel.flushCookies()
                             if (!isChangingConfigurations && !promptActive) {
-                                if (suppressNextBackgroundLock) {
-                                    suppressNextBackgroundLock = false
-                                } else {
+                                val suppressed = lockSuppressor.consume(SystemClock.elapsedRealtime())
+                                if (!suppressed) {
+                                    viewModel.exitFullscreen()
                                     viewModel.onAppBackgrounded()
                                 }
                             }
@@ -240,17 +289,31 @@ class MainActivity : FragmentActivity() {
                 SessionSwitcherRoot(
                     viewModel = viewModel,
                     onRequestUnlock = { triggerBiometricUnlock() },
+                    onOpenSecuritySettings = { openSecuritySettings() },
                     onToggleKeepAlive = { enabled -> handleKeepAliveToggle(enabled) },
                     onTestResetNotification = { handleTestResetNotification() },
                     onExportBackup = {
-                        suppressNextBackgroundLock = true
+                        lockSuppressor.suppress(SystemClock.elapsedRealtime())
                         exportBackupLauncher.launch("session_switcher_backup.json")
                     },
                     onImportBackup = {
-                        suppressNextBackgroundLock = true
+                        lockSuppressor.suppress(SystemClock.elapsedRealtime())
                         importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
+                    onExportEncryptedBackup = { triggerEncryptedBackupFlow(isExport = true) },
+                    onImportEncryptedBackup = { triggerEncryptedBackupFlow(isExport = false) },
+                    onLaunchEncryptedBackupPicker = { isExport, passphrase ->
+                        clearPendingEncryptedPassphrase()
+                        pendingEncryptedPassphrase = passphrase
+                        lockSuppressor.suppress(SystemClock.elapsedRealtime())
+                        if (isExport) {
+                            exportEncryptedBackupLauncher.launch("jull_session_backup.jenc")
+                        } else {
+                            importEncryptedBackupLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        }
+                    },
                     onCopyCleanUrl = { cleanUrl -> copyCleanUrl(cleanUrl) },
+                    onCopyTemplate = { content -> copyTemplateContent(content) },
                     onShareCleanUrl = { cleanUrl -> shareCleanUrl(cleanUrl) },
                     onOpenExternalLink = { url -> launchExternalLinkSafely(url) },
                     onApplyFlagSecure = { enabled -> applyFlagSecure(enabled) },
@@ -270,6 +333,23 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun openSecuritySettings() {
+        lockSuppressor.suppress(SystemClock.elapsedRealtime())
+        val launched = runCatching {
+            startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            true
+        }.getOrElse {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                true
+            }.getOrDefault(false)
+        }
+        if (!launched) {
+            lockSuppressor.clear()
+            viewModel.notifyMessage(getString(R.string.msg_external_link_failed))
+        }
+    }
+
     private fun handleTestResetNotification() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -277,7 +357,7 @@ class MainActivity : FragmentActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                suppressNextBackgroundLock = true
+                lockSuppressor.suppress(SystemClock.elapsedRealtime())
                 testNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
@@ -291,8 +371,58 @@ class MainActivity : FragmentActivity() {
         viewModel.notifyMessage(getString(R.string.msg_url_copied))
     }
 
+    private fun copyTemplateContent(content: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("prompt_template", content))
+        viewModel.notifyMessage(getString(R.string.msg_template_copied))
+    }
+
+    private fun clearPendingEncryptedPassphrase() {
+        val existing = pendingEncryptedPassphrase ?: return
+        Arrays.fill(existing, '\u0000')
+        pendingEncryptedPassphrase = null
+    }
+
+    private fun takePendingEncryptedPassphrase(): CharArray? {
+        val existing = pendingEncryptedPassphrase
+        pendingEncryptedPassphrase = null
+        return existing
+    }
+
+    private fun triggerEncryptedBackupFlow(isExport: Boolean) {
+        if (AppLockHelper.checkStatus(this) != DeviceAuthStatus.AVAILABLE) {
+            viewModel.notifyMessage(getString(R.string.encrypted_backup_auth_required))
+            return
+        }
+        if (promptActive) return
+        promptActive = true
+        AppLockHelper.authenticate(
+            activity = this,
+            title = getString(
+                if (isExport) {
+                    R.string.encrypted_backup_auth_title_export
+                } else {
+                    R.string.encrypted_backup_auth_title_import
+                },
+            ),
+            subtitle = getString(R.string.encrypted_backup_auth_subtitle),
+            onSuccess = {
+                promptActive = false
+                viewModel.openEncryptedBackupPassphraseDialog(isExport)
+            },
+            onError = { message, isCancelled ->
+                promptActive = false
+                if (isCancelled) {
+                    viewModel.notifyMessage(getString(R.string.msg_lock_cancelled))
+                } else {
+                    viewModel.notifyMessage(getString(R.string.msg_lock_error, message))
+                }
+            },
+        )
+    }
+
     private fun shareCleanUrl(cleanUrl: String) {
-        suppressNextBackgroundLock = true
+        lockSuppressor.suppress(SystemClock.elapsedRealtime())
         runCatching {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -300,20 +430,20 @@ class MainActivity : FragmentActivity() {
             }
             startActivity(Intent.createChooser(sendIntent, getString(R.string.menu_share_url)))
         }.onFailure {
-            suppressNextBackgroundLock = false
+            lockSuppressor.clear()
             viewModel.notifyMessage(getString(R.string.msg_external_link_failed))
         }
     }
 
     private fun launchExternalLinkSafely(url: String) {
-        suppressNextBackgroundLock = true
+        lockSuppressor.suppress(SystemClock.elapsedRealtime())
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
         }.onFailure {
-            suppressNextBackgroundLock = false
+            lockSuppressor.clear()
             viewModel.notifyMessage(getString(R.string.msg_external_link_failed))
         }
     }
@@ -321,7 +451,20 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleShortcutIntent(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    override fun onDestroy() {
+        clearPendingEncryptedPassphrase()
+        super.onDestroy()
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        val accountId = AccountShortcutManager.extractAccountId(intent) ?: return
+        viewModel.onAccountShortcutRequested(accountId)
+        intent?.action = Intent.ACTION_MAIN
+        intent?.removeExtra(AccountShortcutManager.EXTRA_SHORTCUT_ACCOUNT_ID)
     }
 
     private fun handleKeepAliveToggle(enabled: Boolean) {
@@ -335,7 +478,7 @@ class MainActivity : FragmentActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                suppressNextBackgroundLock = true
+                lockSuppressor.suppress(SystemClock.elapsedRealtime())
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
@@ -435,11 +578,11 @@ class MainActivity : FragmentActivity() {
         }
 
         return runCatching {
-            suppressNextBackgroundLock = true
+            lockSuppressor.suppress(SystemClock.elapsedRealtime())
             fileChooserLauncher.launch(chooserIntent)
             true
         }.getOrElse {
-            suppressNextBackgroundLock = false
+            lockSuppressor.clear()
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = null
             viewModel.notifyMessage(getString(R.string.msg_upload_failed))
@@ -470,11 +613,16 @@ class MainActivity : FragmentActivity() {
 private fun SessionSwitcherRoot(
     viewModel: SessionViewModel,
     onRequestUnlock: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
     onTestResetNotification: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onExportEncryptedBackup: () -> Unit,
+    onImportEncryptedBackup: () -> Unit,
+    onLaunchEncryptedBackupPicker: (isExport: Boolean, passphrase: CharArray) -> Unit,
     onCopyCleanUrl: (String) -> Unit,
+    onCopyTemplate: (String) -> Unit,
     onShareCleanUrl: (String) -> Unit,
     onOpenExternalLink: (String) -> Unit,
     onApplyFlagSecure: (Boolean) -> Unit,
@@ -552,8 +700,11 @@ private fun SessionSwitcherRoot(
         }
     }
 
-    LaunchedEffect(uiState.securityState.isLocked, uiState.securityState.isAuthLoaded) {
-        if (uiState.securityState.isAuthLoaded && uiState.securityState.isLocked) {
+    LaunchedEffect(uiState.securityState.isLocked, uiState.securityState.isAuthLoaded, uiState.securityState.authStatus) {
+        if (uiState.securityState.isAuthLoaded &&
+            uiState.securityState.isLocked &&
+            uiState.securityState.authStatus == DeviceAuthStatus.AVAILABLE
+        ) {
             onRequestUnlock()
         }
     }
@@ -589,15 +740,33 @@ private fun SessionSwitcherRoot(
             ) {
                 when {
                     !uiState.securityState.isAuthLoaded -> {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(NeuBase),
-                        )
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = NeuAccent,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(36.dp),
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = stringResource(R.string.loading_sessions),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NeuTextPrimary,
+                            )
+                        }
                     }
 
                     uiState.securityState.isLocked -> {
-                        LockScreenOverlay(onUnlockClick = onRequestUnlock)
+                        LockScreenOverlay(
+                            authStatus = uiState.securityState.authStatus,
+                            onUnlockClick = onRequestUnlock,
+                            onOpenSecuritySettings = onOpenSecuritySettings,
+                        )
                     }
 
                     else -> {
@@ -628,6 +797,7 @@ private fun SessionSwitcherRoot(
                                 onDismissMuseGuide = viewModel::dismissMuseGuide,
                                 onGetPopupWebView = viewModel::getPopupWebView,
                                 onPopupBack = viewModel::goBackInPopup,
+                                onReloadPopup = viewModel::reloadPopup,
                                 onClosePopup = viewModel::closePopup,
                                 onToggleDesktopMode = viewModel::toggleDesktopMode,
                                 onCopyCleanUrl = onCopyCleanUrl,
@@ -635,6 +805,9 @@ private fun SessionSwitcherRoot(
                                 onFindInPage = viewModel::findInPage,
                                 onFindNext = viewModel::findNext,
                                 onClearFind = { viewModel.clearFind() },
+                                onRetryProfileCleanup = viewModel::retryProfileCleanup,
+                                onDismissProfileCleanup = viewModel::dismissProfileCleanup,
+                                onOpenPromptTemplates = viewModel::openPromptTemplatesDialog,
                                 onNotify = viewModel::notifyMessage,
                             )
 
@@ -661,15 +834,22 @@ private fun SessionSwitcherRoot(
                                 onAddApp = viewModel::openAddAppDialog,
                                 onEditApp = viewModel::openEditAppDialog,
                                 onDeleteApp = viewModel::requestDeleteAppConfirmation,
+                                onHibernateAllApp = viewModel::requestHibernateAppConfirmation,
                                 onAddAccount = { appId -> viewModel.openAddAccountDialog(appId) },
                                 onOpenAccount = viewModel::selectAccountTab,
                                 onEditAccount = viewModel::openEditAccountDialog,
                                 onHibernateAccount = viewModel::hibernateAccount,
                                 onWakeAccount = viewModel::wakeAccount,
+                                onCreateShortcut = viewModel::requestCreateShortcut,
+                                onReorderAccounts = viewModel::reorderAccountsForApp,
                                 onLogoutAccount = viewModel::requestLogoutConfirmation,
                                 onDeleteAccount = viewModel::requestDeleteAccountConfirmation,
+                                onRetryProfileCleanup = viewModel::retryProfileCleanup,
+                                onDismissProfileCleanup = viewModel::dismissProfileCleanup,
                                 onExportBackup = onExportBackup,
                                 onImportBackup = onImportBackup,
+                                onExportEncryptedBackup = onExportEncryptedBackup,
+                                onImportEncryptedBackup = onImportEncryptedBackup,
                             )
 
                             DockTab.STATUS -> StatusInfoScreen(
@@ -678,10 +858,12 @@ private fun SessionSwitcherRoot(
                                 onToggleAppLock = viewModel::setAppLockEnabled,
                                 onLockNow = viewModel::lockNowIfEnabled,
                                 onToggleKeepAlive = onToggleKeepAlive,
+                                onSetMaxActiveSessions = viewModel::setMaxActiveSessions,
                                 onToggleFlagSecure = viewModel::setFlagSecureEnabled,
                                 onToggleWebDarkMode = viewModel::setWebDarkModeEnabled,
                                 onToggleThirdPartyCookies = viewModel::setThirdPartyCookiesEnabled,
                                 onTestResetNotification = onTestResetNotification,
+                                onOpenPromptTemplates = viewModel::openPromptTemplatesDialog,
                             )
                         }
                     }
@@ -777,6 +959,7 @@ private fun SessionSwitcherRoot(
 
             is AppDialogState.EditApp -> AppEditDialog(
                 existing = dialog.existing,
+                isSubmitting = uiState.runtimeState.isSavingDialog,
                 onDismiss = viewModel::dismissDialog,
                 onSave = { name, normalizedUrl ->
                     viewModel.saveApp(dialog.existing, name, normalizedUrl)
@@ -788,6 +971,7 @@ private fun SessionSwitcherRoot(
                 preselectedAppId = dialog.preselectedAppId,
                 existing = dialog.existing,
                 defaultColorHex = viewModel.defaultColorHexForNewAccount(),
+                isSubmitting = uiState.runtimeState.isSavingDialog,
                 onDismiss = viewModel::dismissDialog,
                 onSave = { appId, displayName, label, colorHex ->
                     viewModel.saveAccount(dialog.existing, appId, displayName, label, colorHex)
@@ -831,6 +1015,18 @@ private fun SessionSwitcherRoot(
                 onDismiss = viewModel::dismissDialog,
             )
 
+            is AppDialogState.ConfirmHibernateApp -> ConfirmDestructiveDialog(
+                title = stringResource(R.string.confirm_hibernate_app_title, dialog.group.app.name),
+                body = stringResource(
+                    R.string.confirm_hibernate_app_body,
+                    dialog.group.app.name,
+                    dialog.group.accounts.size,
+                ),
+                confirmLabel = stringResource(R.string.confirm_hibernate_app_action),
+                onDismiss = viewModel::dismissDialog,
+                onConfirm = { viewModel.confirmHibernateApp(dialog.group) },
+            )
+
             is AppDialogState.ConfirmExternalLink -> ConfirmDestructiveDialog(
                 title = stringResource(R.string.confirm_external_link_title),
                 body = stringResource(R.string.confirm_external_link_body, dialog.scheme, dialog.url),
@@ -840,6 +1036,41 @@ private fun SessionSwitcherRoot(
                     viewModel.dismissDialog()
                     onOpenExternalLink(dialog.url)
                 },
+            )
+
+            is AppDialogState.EncryptedBackupPassphrase -> EncryptedBackupPassphraseDialog(
+                isExport = dialog.isExport,
+                isProcessing = uiState.runtimeState.isProcessingEncryptedBackup,
+                onDismiss = viewModel::dismissDialog,
+                onConfirm = { passphrase ->
+                    onLaunchEncryptedBackupPicker(dialog.isExport, passphrase)
+                },
+            )
+
+            AppDialogState.PromptTemplatesList -> PromptTemplatesDialog(
+                templates = uiState.promptTemplates,
+                onCopyTemplate = { tpl -> onCopyTemplate(tpl.content) },
+                onAddTemplate = viewModel::openAddPromptTemplateDialog,
+                onEditTemplate = viewModel::openEditPromptTemplateDialog,
+                onDeleteTemplate = viewModel::requestDeletePromptTemplateConfirmation,
+                onDismiss = viewModel::dismissDialog,
+            )
+
+            is AppDialogState.EditPromptTemplate -> PromptTemplateEditDialog(
+                existing = dialog.existing,
+                isSubmitting = uiState.runtimeState.isSavingDialog,
+                onDismiss = viewModel::openPromptTemplatesDialog,
+                onSave = { title, content ->
+                    viewModel.savePromptTemplate(dialog.existing, title, content)
+                },
+            )
+
+            is AppDialogState.ConfirmDeleteTemplate -> ConfirmDestructiveDialog(
+                title = stringResource(R.string.templates_delete_confirm_title),
+                body = stringResource(R.string.templates_delete_confirm_body, dialog.template.title),
+                confirmLabel = stringResource(R.string.action_delete),
+                onDismiss = viewModel::openPromptTemplatesDialog,
+                onConfirm = { viewModel.confirmDeletePromptTemplate(dialog.template) },
             )
         }
     }

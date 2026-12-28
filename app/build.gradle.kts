@@ -16,8 +16,14 @@ android {
     applicationId = "com.aistudio.sessionswitcher.qkzpmw"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+      ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+      ?: 1
+    val resolvedVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+      ?: "1.0"
+    versionCode = resolvedVersionCode.coerceAtLeast(1)
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material.icons.rounded.Add
@@ -84,7 +85,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -152,6 +156,7 @@ fun SessionsScreen(
     onDismissMuseGuide: () -> Unit,
     onGetPopupWebView: (Long) -> WebView?,
     onPopupBack: () -> Boolean,
+    onReloadPopup: () -> Unit = {},
     onClosePopup: () -> Unit,
     onToggleDesktopMode: (AccountSessionItem) -> Unit,
     onCopyCleanUrl: (String) -> Unit,
@@ -159,6 +164,9 @@ fun SessionsScreen(
     onFindInPage: (Long, String) -> Unit,
     onFindNext: (Long, Boolean) -> Unit,
     onClearFind: () -> Unit,
+    onRetryProfileCleanup: (Long) -> Unit = {},
+    onDismissProfileCleanup: (Long) -> Unit = {},
+    onOpenPromptTemplates: () -> Unit = {},
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -216,7 +224,7 @@ fun SessionsScreen(
     val primaryPageState = activeSession?.let {
         activePageState ?: WebViewPageState(currentUrl = it.account.lastUrl ?: it.app.url)
     }
-    val rawCurrentUrl = primaryPageState?.currentUrl?.ifBlank { activeSession?.app?.url.orEmpty() }.orEmpty()
+    val rawCurrentUrl = primaryPageState?.currentUrl?.ifBlank { activeSession.app.url }.orEmpty()
     val cleanShareableUrl = if (rawCurrentUrl.isBlank() || UrlValidator.isLikelyLoginUrl(rawCurrentUrl)) {
         null
     } else {
@@ -259,6 +267,7 @@ fun SessionsScreen(
                     activeInMemoryIds = uiState.poolSnapshot.activeAccountIds,
                     hibernatedIds = uiState.runtimeState.hibernatedAccountIds,
                     isMultiProfileSupported = uiState.poolSnapshot.isMultiProfileSupported,
+                    maxActiveSessions = uiState.runtimeState.maxActiveSessions,
                     isDualMode = uiState.runtimeState.isDualMode,
                     isPrimaryHibernated = isPrimaryHibernated,
                     canShareOrCopyUrl = cleanShareableUrl != null,
@@ -272,6 +281,7 @@ fun SessionsScreen(
                     onForward = { activeSession?.let(onForward) },
                     onReload = { activeSession?.let(onReload) },
                     onToggleLoginLink = { showLoginLinkBar = !showLoginLinkBar },
+                    onOpenPromptTemplates = onOpenPromptTemplates,
                     onCheckMuseUsage = { activeSession?.let(onCheckMuseUsage) },
                     onReadMuseUsage = { activeSession?.let(onReadMuseUsage) },
                     onToggleDesktopMode = { activeSession?.let(onToggleDesktopMode) },
@@ -295,6 +305,66 @@ fun SessionsScreen(
                     onLogout = { activeSession?.let(onLogoutRequest) },
                 )
 
+                // Always-visible compact domain strip with easily reachable Back & Reload buttons (48dp targets).
+                if (activeSession != null && !isPrimaryHibernated && uiState.poolSnapshot.isMultiProfileSupported) {
+                    val activeHost = UrlValidator.extractHost(rawCurrentUrl).ifBlank { activeSession.app.name }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .background(NeuBase)
+                            .padding(horizontal = 4.dp)
+                            .testTag("active_domain_strip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { onBack(activeSession) },
+                            enabled = primaryPageState?.canGoBack == true,
+                            modifier = Modifier.testTag("strip_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                                tint = if (primaryPageState?.canGoBack == true) NeuTextPrimary else NeuTextMuted,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = activeAccountColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = activeHost,
+                                style = MonoCaptionStyle.copy(fontWeight = FontWeight.Medium),
+                                color = NeuTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("strip_active_domain"),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onReload(activeSession) },
+                            modifier = Modifier.testTag("strip_reload_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.action_reload),
+                                tint = NeuTextPrimary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+
                 // Thin account color stripe with overlaid loading progress bar (no vertical jump).
                 Box(
                     modifier = Modifier
@@ -308,6 +378,16 @@ fun SessionsScreen(
                             color = NeuTextPrimary,
                             trackColor = activeAccountColor.copy(alpha = 0.35f),
                             modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                uiState.runtimeState.pendingCleanups.values.forEach { pending ->
+                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        ProfileCleanupBanner(
+                            pending = pending,
+                            onRetry = { onRetryProfileCleanup(pending.accountId) },
+                            onDismiss = { onDismissProfileCleanup(pending.accountId) },
                         )
                     }
                 }
@@ -329,12 +409,26 @@ fun SessionsScreen(
 
             when {
                 !uiState.isReady -> {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .background(NeuBase),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = NeuAccent,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = stringResource(R.string.loading_sessions),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NeuTextPrimary,
+                        )
+                    }
                 }
 
                 !uiState.poolSnapshot.isMultiProfileSupported -> {
@@ -580,6 +674,7 @@ fun SessionsScreen(
                 accountColor = popupColor,
                 webView = onGetPopupWebView(popupState.accountId),
                 onBack = onPopupBack,
+                onReload = onReloadPopup,
                 onClose = onClosePopup,
                 modifier = Modifier
                     .fillMaxSize()
@@ -598,6 +693,7 @@ private fun UnifiedSessionTopBar(
     activeInMemoryIds: Set<Long>,
     hibernatedIds: Set<Long>,
     isMultiProfileSupported: Boolean,
+    maxActiveSessions: Int,
     isDualMode: Boolean,
     isPrimaryHibernated: Boolean,
     canShareOrCopyUrl: Boolean,
@@ -611,6 +707,7 @@ private fun UnifiedSessionTopBar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     onToggleLoginLink: () -> Unit,
+    onOpenPromptTemplates: () -> Unit,
     onCheckMuseUsage: () -> Unit,
     onReadMuseUsage: () -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -651,20 +748,29 @@ private fun UnifiedSessionTopBar(
                 val isInMemory = activeInMemoryIds.contains(item.account.id)
                 val isHibernated = hibernatedIds.contains(item.account.id)
                 val color = parseAccountColor(item.account.colorHex)
+                val tabLabel = formatSessionTabLabel(item, sessions)
+                val tabDesc = stringResource(
+                    if (isSelected) R.string.session_tab_desc_active else R.string.session_tab_desc_inactive,
+                    tabLabel,
+                    item.app.name,
+                )
 
                 Box(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(role = Role.Tab, onClick = { onSelectAccount(item.account.id) })
-                        .semantics { selected = isSelected }
+                        .semantics {
+                            selected = isSelected
+                            contentDescription = tabDesc
+                        }
                         .testTag("account_tab_${item.account.id}"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
                         modifier = Modifier
                             .height(36.dp)
-                            .widthIn(max = 152.dp)
+                            .widthIn(max = 168.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isSelected) NeuSurfaceElevated else NeuBase.copy(alpha = 0.6f))
                             .border(
@@ -692,7 +798,7 @@ private fun UnifiedSessionTopBar(
                             )
                         }
                         Text(
-                            text = item.account.displayName,
+                            text = tabLabel,
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             ),
@@ -772,12 +878,16 @@ private fun UnifiedSessionTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.sessions_open_limit_info, activeInMemoryIds.size),
+                            text = stringResource(
+                                R.string.sessions_open_limit_info,
+                                activeInMemoryIds.size,
+                                maxActiveSessions,
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = NeuTextSecondary,
                             modifier = Modifier.testTag("menu_active_tab_count"),
                         )
-                        if (isMuseAccount && activeSession != null) {
+                        if (isMuseAccount) {
                             val pct = activeSession.account.usagePercent
                             val usageText = when {
                                 pct != null -> stringResource(R.string.muse_used_format, pct)
@@ -795,14 +905,42 @@ private fun UnifiedSessionTopBar(
                 }
                 HorizontalDivider(color = NeuOutline)
 
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.templates_menu_title), color = NeuTextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = null,
+                            tint = NeuAccent,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenPromptTemplates()
+                    },
+                    modifier = Modifier.testTag("menu_prompt_templates"),
+                )
+
                 if (activeSession != null && isMultiProfileSupported) {
+                    val dualAllowed = maxActiveSessions > 1 || isDualMode
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.dual_mode_toggle), color = NeuTextPrimary) },
+                        text = {
+                            Text(
+                                text = stringResource(
+                                    if (dualAllowed) R.string.dual_mode_toggle else R.string.dual_mode_disabled_limit_one,
+                                ),
+                                color = if (dualAllowed) NeuTextPrimary else NeuTextMuted,
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Splitscreen,
                                 contentDescription = null,
-                                tint = if (isDualMode) NeuAccent else NeuTextSecondary,
+                                tint = when {
+                                    isDualMode -> NeuAccent
+                                    dualAllowed -> NeuTextSecondary
+                                    else -> NeuTextMuted
+                                },
                             )
                         },
                         trailingIcon = if (isDualMode) {
@@ -816,6 +954,7 @@ private fun UnifiedSessionTopBar(
                         } else {
                             null
                         },
+                        enabled = dualAllowed,
                         onClick = {
                             menuExpanded = false
                             onToggleDualMode()

@@ -7,6 +7,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 data class MuseUsageResult(
     val usedPercent: Int?,
@@ -14,6 +15,7 @@ data class MuseUsageResult(
     val resetEpochMs: Long?,
     val remainingTokens: String?,
     val checkedAtMs: Long,
+    val usedPercentValue: Double? = usedPercent?.toDouble(),
 )
 
 /**
@@ -71,7 +73,8 @@ object MuseUsageParser {
             )
         }
 
-        val usedPercent = parseUsedPercent(text)
+        val usedPercentValue = parseUsedPercentValue(text)
+        val usedPercent = usedPercentValue?.roundToInt()
         val remainingTokens = parseRemainingTokens(text)
         val (resetText, resetEpochMs) = parseResetInfo(text, nowMs, timeZone)
 
@@ -81,10 +84,11 @@ object MuseUsageParser {
             resetEpochMs = resetEpochMs,
             remainingTokens = remainingTokens,
             checkedAtMs = nowMs,
+            usedPercentValue = usedPercentValue,
         )
     }
 
-    private fun parseUsedPercent(text: String): Int? {
+    private fun parseUsedPercentValue(text: String): Double? {
         val remainingAfterRegex = Regex(
             """\A[ \t]*(?:of[ \t]+(?:your[ \t]+)?(?:limit|quota)[ \t]+)?(?:remaining|left|tersisa|sisa)\b""",
             RegexOption.IGNORE_CASE,
@@ -106,24 +110,28 @@ object MuseUsageParser {
             return innerHasRemaining || remainingBeforeRegex.containsMatchIn(before) || remainingAfterRegex.containsMatchIn(after)
         }
 
-        // Explicit patterns like "42% used", "42% terpakai", "75% of limit" (NOT "% of quota remaining")
+        fun parsePercentToken(raw: String): Double? {
+            return raw.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+        }
+
+        // Explicit patterns like "42% used", "42.5% used", "42,5% terpakai", "75% of limit" (NOT "% of quota remaining")
         val p1 = Regex(
-            """\b(\d{1,3})[ \t]*%[ \t]*(?:used|terpakai|of[ \t]+(?:your[ \t]+)?(?:limit|quota)|kuota|usage)\b""",
+            """(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)[ \t]*%[ \t]*(?:used|terpakai|of[ \t]+(?:your[ \t]+)?(?:limit|quota)|kuota|usage)\b""",
             RegexOption.IGNORE_CASE,
         )
         for (m in p1.findAll(text)) {
             if (isRemainingMatch(m)) continue
-            m.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+            parsePercentToken(m.groupValues[1])?.let { return it }
         }
 
-        // Explicit patterns like "Usage: 42%", "Used 65%", "Terpakai: 80%" (skip "Usage: 60% remaining")
+        // Explicit patterns like "Usage: 42.5%", "Used 65%", "Terpakai: 80%" (skip "Usage: 60% remaining")
         val p2 = Regex(
-            """\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(\d{1,3})[ \t]*%""",
+            """\b(?:usage|used|terpakai|pemakaian)\b[^%\n]{0,24}?(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)[ \t]*%""",
             RegexOption.IGNORE_CASE,
         )
         for (m in p2.findAll(text)) {
             if (isRemainingMatch(m)) continue
-            m.groupValues[1].toIntOrNull()?.takeIf { it in 0..100 }?.let { return it }
+            parsePercentToken(m.groupValues[1])?.let { return it }
         }
 
         return null

@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -33,8 +34,10 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -77,8 +80,99 @@ import com.example.ui.theme.NeuSurfaceSunken
 import com.example.ui.theme.NeuTextMuted
 import com.example.ui.theme.NeuTextPrimary
 import com.example.ui.theme.NeuTextSecondary
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.ui.PendingProfileCleanup
+import com.example.ui.theme.NeuWarning
+import com.example.ui.theme.NeuWarningContainer
 import com.example.webview.WebViewErrorKind
 import com.example.webview.WebViewPageState
+
+/**
+ * Produces a concise display label for session tabs, appending the account label or app name
+ * whenever two or more accounts share the same displayName.
+ */
+fun formatSessionTabLabel(
+    item: AccountSessionItem,
+    allItems: List<AccountSessionItem>,
+): String {
+    val name = item.account.displayName.trim()
+    val hasDuplicate = allItems.count {
+        it.account.displayName.trim().equals(name, ignoreCase = true)
+    } > 1
+    if (!hasDuplicate) return name
+    val suffix = item.account.label.trim().ifBlank { item.app.name.trim() }
+    return if (suffix.isNotEmpty()) "$name ($suffix)" else name
+}
+
+@Composable
+fun ProfileCleanupBanner(
+    pending: PendingProfileCleanup,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .neuRaisedSurface(cornerRadius = 14.dp, fillColor = NeuWarningContainer)
+            .border(
+                width = 1.dp,
+                color = NeuWarning.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("cleanup_pending_banner_${pending.accountId}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.WarningAmber,
+            contentDescription = null,
+            tint = NeuWarning,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.cleanup_pending_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = NeuWarning,
+            )
+            Text(
+                text = stringResource(R.string.cleanup_pending_body, pending.displayName),
+                style = MaterialTheme.typography.labelSmall,
+                color = NeuTextPrimary,
+            )
+        }
+        NeuPressable(
+            onClick = onRetry,
+            cornerRadius = 10.dp,
+            fillColor = NeuAccentContainer,
+            borderColor = NeuAccent.copy(alpha = 0.5f),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("cleanup_retry_button_${pending.accountId}"),
+        ) {
+            Text(
+                text = stringResource(R.string.action_retry),
+                style = MaterialTheme.typography.labelMedium,
+                color = NeuAccent,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("cleanup_dismiss_button_${pending.accountId}"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.action_close),
+                tint = NeuTextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
 
 /**
  * Renders one isolated WebView viewport with top account color stripe, progress bar,
@@ -230,6 +324,32 @@ fun AccountWebViewPane(
                     )
                 }
 
+                if (pageState.isLoading && pageState.progress < 25 && pageState.errorKind == null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 14.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(NeuSurfaceElevated.copy(alpha = 0.94f))
+                            .border(1.dp, NeuOutline, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .testTag("pane_loading_pill_${session.account.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = accountColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.loading_sessions),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeuTextPrimary,
+                        )
+                    }
+                }
+
                 if (pageState.errorKind != null) {
                     SessionErrorOverlay(
                         errorKind = pageState.errorKind,
@@ -266,10 +386,12 @@ fun DualModeDragDivider(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Tactile drag pill inside comfortable vertical hit area
+        val dragDesc = stringResource(R.string.dual_divider_drag_desc)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(20.dp),
+                .height(20.dp)
+                .semantics { contentDescription = dragDesc },
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -298,6 +420,7 @@ fun DualModeDragDivider(
                 availableSecondaryOptions.forEach { option ->
                     val isPicked = option.account.id == secondarySession?.account?.id
                     val optColor = parseAccountColor(option.account.colorHex)
+                    val displayLabel = formatSessionTabLabel(option, availableSecondaryOptions + listOfNotNull(secondarySession))
                     Row(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -321,7 +444,7 @@ fun DualModeDragDivider(
                                 .background(optColor),
                         )
                         Text(
-                            text = option.account.displayName,
+                            text = displayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isPicked) NeuTextPrimary else NeuTextSecondary,
                             maxLines = 1,
@@ -741,6 +864,7 @@ fun PopupLoginOverlay(
     accountColor: Color,
     webView: WebView?,
     onBack: () -> Boolean,
+    onReload: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -764,12 +888,55 @@ fun PopupLoginOverlay(
                 .fillMaxWidth()
                 .background(NeuSurfaceElevated)
                 .border(width = 1.dp, color = NeuOutline)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             IconButton(
-                onClick = { if (!onBack()) onClose() },
+                onClick = { onBack() },
+                enabled = popupState.canGoBack,
+                modifier = Modifier.testTag("popup_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.popup_back_desc),
+                    tint = if (popupState.canGoBack) NeuTextPrimary else NeuTextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = popupState.pageTitle.ifBlank { stringResource(R.string.popup_login_title) },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = NeuTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = host.ifBlank { stringResource(R.string.sessions_isolated_badge) },
+                    style = MonoCaptionStyle,
+                    color = accountColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("popup_active_domain"),
+                )
+            }
+            IconButton(
+                onClick = onReload,
+                modifier = Modifier.testTag("popup_reload_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.popup_reload_desc),
+                    tint = NeuTextPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(
+                onClick = onClose,
                 modifier = Modifier.testTag("popup_close_button"),
             ) {
                 Icon(
@@ -779,32 +946,6 @@ fun PopupLoginOverlay(
                     modifier = Modifier.size(22.dp),
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = popupState.pageTitle.ifBlank { stringResource(R.string.popup_login_title) },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = NeuTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = host.ifBlank { stringResource(R.string.sessions_isolated_badge) },
-                    style = MonoCaptionStyle,
-                    color = NeuTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = stringResource(R.string.action_close),
-                style = MaterialTheme.typography.labelMedium,
-                color = NeuAccent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onClose)
-                    .padding(horizontal = 12.dp, vertical = 14.dp)
-                    .testTag("popup_close_text_button"),
-            )
         }
 
         if (popupState.isLoading) {

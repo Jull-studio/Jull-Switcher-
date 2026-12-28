@@ -275,7 +275,7 @@ private fun MuseAccountSummaryCard(
             ) {
                 Text(
                     text = account.displayName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = NeuTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -310,12 +310,13 @@ private fun MuseAccountSummaryCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
-                    contentDescription = stringResource(R.string.muse_check_usage),
+                    contentDescription = stringResource(R.string.muse_check_usage_for_desc, account.displayName),
                     tint = if (!isCheckingAll) NeuAccent else NeuTextMuted,
                     modifier = Modifier.size(20.dp),
                 )
             }
 
+            val openDesc = stringResource(R.string.action_open_account_desc, account.displayName)
             NeuPressable(
                 onClick = onOpen,
                 cornerRadius = 10.dp,
@@ -331,7 +332,7 @@ private fun MuseAccountSummaryCard(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
+                        contentDescription = openDesc,
                         tint = NeuTextPrimary,
                         modifier = Modifier.size(15.dp),
                     )
@@ -399,21 +400,30 @@ private fun MuseAccountSummaryCard(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (account.usageLastCheckedAt > 0L) {
-                    stringResource(
+                text = when {
+                    account.usageLastCheckFailed && account.usageLastCheckedAt > 0L -> stringResource(
+                        R.string.muse_check_failed_with_time,
+                        MuseUsageParser.formatCheckedTime(account.usageLastCheckedAt),
+                    )
+                    account.usageLastCheckFailed -> stringResource(R.string.muse_check_failed_badge)
+                    account.usageLastCheckedAt > 0L -> stringResource(
                         R.string.muse_last_checked_short,
                         MuseUsageParser.formatCheckedTime(account.usageLastCheckedAt),
                     )
-                } else {
-                    stringResource(R.string.muse_never_checked)
+                    else -> stringResource(R.string.muse_never_checked)
                 },
-                style = MaterialTheme.typography.labelSmall,
-                color = NeuTextMuted,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (account.usageLastCheckFailed) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (account.usageLastCheckFailed) NeuWarning else NeuTextMuted,
                 maxLines = 1,
+                modifier = Modifier.testTag("muse_checked_status_${account.id}"),
             )
             Icon(
                 imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
+                contentDescription = stringResource(
+                    if (expanded) R.string.muse_hide_tokens_desc else R.string.muse_show_tokens_desc,
+                ),
                 tint = NeuTextMuted,
                 modifier = Modifier
                     .padding(start = 2.dp)

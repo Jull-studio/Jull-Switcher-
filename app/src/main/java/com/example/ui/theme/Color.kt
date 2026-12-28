@@ -14,12 +14,12 @@ val NeuOutline = Color(0xFF3B4252)
 // Text colors
 val NeuTextPrimary = Color(0xFFE6E9F0)   // ~11.8:1 on #262A33
 val NeuTextSecondary = Color(0xFFB0B8C9) // ~6.9:1 on #262A33
-val NeuTextMuted = Color(0xFF8F98AD)     // ~4.9:1 on #262A33
+val NeuTextMuted = Color(0xFFA4AEC3)     // >= 4.8:1 across all surfaces
 
 // Accents & semantic
-val NeuAccent = Color(0xFF7DA2FF)        // ~5.6:1 on #262A33
+val NeuAccent = Color(0xFF8EB0FF)        // >= 4.8:1 across all surfaces
 val NeuAccentDeep = Color(0xFF567BE0)
-val NeuOnAccent = Color(0xFF101520)      // ~8.2:1 on #7DA2FF
+val NeuOnAccent = Color(0xFF101520)      // high contrast on #8EB0FF
 val NeuAccentContainer = Color(0xFF2F3D5E)
 
 val NeuSuccess = Color(0xFF5CD6A9)       // ~7.9:1 on #262A33
@@ -28,7 +28,7 @@ val NeuSuccessContainer = Color(0xFF213C35)
 val NeuWarning = Color(0xFFFFB86B)       // ~7.8:1 on #262A33
 val NeuWarningContainer = Color(0xFF3F3124)
 
-val NeuDanger = Color(0xFFFF7A85)        // ~5.4:1 on #262A33
+val NeuDanger = Color(0xFFFF8F99)        // >= 4.8:1 across all surfaces
 val NeuDangerContainer = Color(0xFF42272D)
 
 // Palette reserved for per-account colors (Tahap 1 default + Tahap 2 picker ready)

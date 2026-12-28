@@ -11,9 +11,11 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
 import android.os.Message
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -39,6 +41,8 @@ import com.example.R
 import com.example.data.SharedFileCache
 import com.example.data.UrlValidator
 import com.example.muse.MuseUsageParser
+import com.example.security.EncryptedCookieBucket
+import com.example.security.SessionCookieDomainPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,6 +85,7 @@ enum class WebViewErrorKind {
 enum class ProfileCleanupResult {
     FULLY_DELETED,
     DATA_CLEARED_ONLY,
+    FAILED,
     UNSUPPORTED,
 }
 
@@ -137,6 +142,13 @@ class WebViewSessionManager(private val appContext: Context) {
 
     private var webDarkModeEnabled: Boolean = true
     private var thirdPartyCookiesEnabled: Boolean = true
+
+    @Volatile
+    private var maxActiveWebViews: Int = MAX_ACTIVE_WEBVIEWS
+
+    private val actionGate = UserActionGate()
+    @Volatile
+    private var isLockedPaused: Boolean = false
 
     private val _snapshot = MutableStateFlow(SessionPoolSnapshot())
     val snapshot: StateFlow<SessionPoolSnapshot> = _snapshot.asStateFlow()
@@ -253,7 +265,7 @@ class WebViewSessionManager(private val appContext: Context) {
         }
 
         var evictedId: Long? = null
-        if (pool.size >= MAX_ACTIVE_WEBVIEWS) {
+        if (pool.size >= maxActiveWebViews) {
             val evictCandidate = pool.entries.firstOrNull { !protectedAccountIds.contains(it.key) }
                 ?: pool.entries.firstOrNull()
             if (evictCandidate != null) {
@@ -352,6 +364,34 @@ class WebViewSessionManager(private val appContext: Context) {
         runCatching { cb?.onCustomViewHidden() }
     }
 
+    /**
+     * Pauses/resumes all active WebViews and JavaScript timers behind the App Lock overlay.
+     * Also exits fullscreen video immediately when locked.
+     */
+    fun setLockedPaused(paused: Boolean) {
+        isLockedPaused = paused
+        if (paused) {
+            exitFullscreen()
+            pool.values.forEach { managed ->
+                runCatching { managed.webView.onPause() }
+            }
+            activePopup?.let { popup ->
+                runCatching { popup.webView.onPause() }
+            }
+            pool.values.firstOrNull()?.let { runCatching { it.webView.pauseTimers() } }
+                ?: activePopup?.let { runCatching { it.webView.pauseTimers() } }
+        } else {
+            pool.values.firstOrNull()?.let { runCatching { it.webView.resumeTimers() } }
+                ?: activePopup?.let { runCatching { it.webView.resumeTimers() } }
+            pool.values.forEach { managed ->
+                runCatching { managed.webView.onResume() }
+            }
+            activePopup?.let { popup ->
+                runCatching { popup.webView.onResume() }
+            }
+        }
+    }
+
     fun getPopupWebView(accountId: Long): WebView? {
         val popup = activePopup ?: return null
         return if (popup.accountId == accountId) popup.webView else null
@@ -365,6 +405,10 @@ class WebViewSessionManager(private val appContext: Context) {
         } else {
             false
         }
+    }
+
+    fun reloadPopup() {
+        activePopup?.webView?.reload()
     }
 
     fun closePopup() {
@@ -461,11 +505,104 @@ class WebViewSessionManager(private val appContext: Context) {
         if (activePopup?.accountId == accountId) closePopup()
         if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
         if (fullscreenAccountId == accountId) exitFullscreen()
+        actionGate.clearAccount(accountId)
         pendingBlobTokens.entries.removeIf { it.value.accountId == accountId }
         pool.remove(accountId)?.let { managed ->
             destroyWebViewInstance(managed.webView)
         }
         publishActiveIds()
+    }
+
+    /**
+     * Updates the active WebView pool limit (1..20). When lowered below the current pool size,
+     * least-recently-used non-protected accounts are evicted immediately and returned so the
+     * ViewModel can mark them hibernated while keeping displayed accounts active.
+     */
+    fun setMaxActiveWebViews(limit: Int, protectedAccountIds: Set<Long>): List<Long> {
+        val clamped = limit.coerceIn(MIN_ACTIVE_WEBVIEWS, MAX_ALLOWED_WEBVIEWS)
+        maxActiveWebViews = clamped
+        val evicted = mutableListOf<Long>()
+        while (pool.size > clamped) {
+            val candidate = pool.entries.firstOrNull { !protectedAccountIds.contains(it.key) }
+                ?: pool.entries.firstOrNull()
+                ?: break
+            val evictedId = candidate.key
+            if (activePopup?.accountId == evictedId) closePopup()
+            if (_snapshot.value.findState?.accountId == evictedId) clearFind(evictedId)
+            if (fullscreenAccountId == evictedId) exitFullscreen()
+            actionGate.clearAccount(evictedId)
+            pendingBlobTokens.entries.removeIf { it.value.accountId == evictedId }
+            destroyWebViewInstance(candidate.value.webView)
+            pool.remove(evictedId)
+            evicted.add(evictedId)
+        }
+        if (evicted.isNotEmpty()) {
+            publishActiveIds()
+        }
+        return evicted
+    }
+
+    /**
+     * Exports cookies from ONE isolated profile strictly for HTTPS origins matching the app domain
+     * and recognized login/SSO domains. Never logs cookie values.
+     */
+    fun exportProfileCookieBuckets(
+        profileName: String,
+        appUrl: String,
+        lastUrl: String?,
+    ): List<EncryptedCookieBucket> {
+        if (!checkMultiProfileSupported()) return emptyList()
+        val cookieManager = runCatching {
+            ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
+        }.getOrNull() ?: return emptyList()
+
+        val origins = SessionCookieDomainPolicy.candidateOriginsForApp(appUrl, lastUrl)
+        val result = ArrayList<EncryptedCookieBucket>()
+        for (origin in origins) {
+            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(origin, appUrl)) continue
+            val rawHeader = runCatching { cookieManager.getCookie(origin) }.getOrNull()
+            val entries = SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(rawHeader)
+            if (entries.isNotEmpty()) {
+                result.add(EncryptedCookieBucket(originUrl = origin, cookies = entries))
+            }
+        }
+        return result
+    }
+
+    /**
+     * Injects validated cookies strictly into a target isolated profile for allowed HTTPS origins.
+     * Never logs cookie values.
+     */
+    suspend fun importProfileCookieBuckets(
+        profileName: String,
+        appUrl: String,
+        buckets: List<EncryptedCookieBucket>,
+    ): Int {
+        if (!checkMultiProfileSupported() || buckets.isEmpty()) return 0
+        val cookieManager = runCatching {
+            ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
+        }.getOrNull() ?: return 0
+
+        cookieManager.setAcceptCookie(true)
+        var importedCount = 0
+        for (bucket in buckets) {
+            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(bucket.originUrl, appUrl)) continue
+            val safeEntries = bucket.cookies.flatMap { SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(it) }
+            for (cookie in safeEntries) {
+                val ok = suspendCancellableCoroutine<Boolean> { continuation ->
+                    runCatching {
+                        cookieManager.setCookie(bucket.originUrl, cookie) { result ->
+                            if (continuation.isActive) continuation.resume(result)
+                        }
+                    }.onFailure {
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                }
+                if (ok) importedCount++
+            }
+        }
+        runCatching { cookieManager.flush() }
+        return importedCount
     }
 
     /**
@@ -565,6 +702,7 @@ class WebViewSessionManager(private val appContext: Context) {
         if (activePopup?.accountId == accountId) closePopup()
         if (_snapshot.value.findState?.accountId == accountId) clearFind(accountId)
         if (fullscreenAccountId == accountId) exitFullscreen()
+        actionGate.clearAccount(accountId)
         pendingBlobTokens.entries.removeIf { it.value.accountId == accountId }
 
         if (!checkMultiProfileSupported()) {
@@ -575,6 +713,7 @@ class WebViewSessionManager(private val appContext: Context) {
         }
 
         // First wipe cookies & storage inside the target profile only.
+        var dataCleared = true
         runCatching {
             val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
             suspendCancellableCoroutine<Unit> { continuation ->
@@ -585,6 +724,7 @@ class WebViewSessionManager(private val appContext: Context) {
             }
             profile.webStorage.deleteAllData()
         }.onFailure { err ->
+            dataCleared = false
             Log.w(TAG, "Gagal membersihkan cookie/storage profil $profileName", err)
         }
 
@@ -595,6 +735,8 @@ class WebViewSessionManager(private val appContext: Context) {
                 managed.webView.clearCache(true)
                 managed.webView.clearHistory()
                 managed.webView.clearFormData()
+            }.onFailure { err ->
+                Log.w(TAG, "Gagal membersihkan cache/history WebView untuk $profileName", err)
             }
             destroyWebViewInstance(managed.webView)
         }
@@ -608,6 +750,10 @@ class WebViewSessionManager(private val appContext: Context) {
         removePageState(accountId)
         publishActiveIds()
 
+        if (!dataCleared) {
+            return ProfileCleanupResult.FAILED
+        }
+
         if (reloadAfterUrl != null) {
             // Re-open fresh isolated profile on the app login page after logout.
             getOrCreateWebView(accountId, profileName, reloadAfterUrl, protectedAccountIds, desktopMode)
@@ -620,6 +766,7 @@ class WebViewSessionManager(private val appContext: Context) {
         exitFullscreen()
         clearFind()
         closePopup()
+        actionGate.clearAll()
         pendingBlobTokens.clear()
         pool.values.forEach { destroyWebViewInstance(it.webView) }
         pool.clear()
@@ -645,6 +792,7 @@ class WebViewSessionManager(private val appContext: Context) {
             profile.cookieManager.setAcceptThirdPartyCookies(webView, thirdPartyCookiesEnabled)
 
             val mobileUa = configureSecureSettings(webView, allowMultipleWindows = true, desktopMode = desktopMode)
+            attachTouchTracker(webView, accountId)
             webView.addJavascriptInterface(
                 BlobDownloadBridge(accountId = accountId, fromPopup = false),
                 BLOB_BRIDGE_NAME,
@@ -690,6 +838,16 @@ class WebViewSessionManager(private val appContext: Context) {
                     fileChooserParams: FileChooserParams?,
                 ): Boolean {
                     if (filePathCallback == null) return false
+                    val allowed = actionGate.canHandleFileChooser(
+                        isAccountActive = isAccountActive?.invoke(accountId) == true,
+                        isLocked = isLockedPaused,
+                        nowElapsedMs = SystemClock.elapsedRealtime(),
+                        accountId = accountId,
+                    )
+                    if (!allowed) {
+                        filePathCallback.onReceiveValue(null)
+                        return false
+                    }
                     val handler = onFileChooserRequested
                     if (handler == null) {
                         filePathCallback.onReceiveValue(null)
@@ -704,7 +862,13 @@ class WebViewSessionManager(private val appContext: Context) {
                     isUserGesture: Boolean,
                     resultMsg: Message?,
                 ): Boolean {
-                    if (resultMsg == null || (!isUserGesture && !isDialog)) return false
+                    if (resultMsg == null) return false
+                    val allowed = actionGate.canHandleUserGesture(
+                        isAccountActive = isAccountActive?.invoke(accountId) == true,
+                        isLocked = isLockedPaused,
+                        hasGesture = isUserGesture,
+                    )
+                    if (!allowed) return false
                     return createPopupWindow(
                         accountId = accountId,
                         profileName = profileName,
@@ -713,7 +877,7 @@ class WebViewSessionManager(private val appContext: Context) {
                 }
 
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (view == null) {
+                    if (view == null || isLockedPaused) {
                         callback?.onCustomViewHidden()
                         return
                     }
@@ -747,9 +911,16 @@ class WebViewSessionManager(private val appContext: Context) {
                     val scheme = uri.scheme?.lowercase().orEmpty()
                     // Permit HTTPS navigation strictly inside the same isolated profile.
                     if (scheme == "https") return false
-                    // Confirm mailto/tel/sms/http before handing off to an external app.
+                    // Confirm mailto/tel/sms/http only for the displayed unlocked account on user gesture.
                     if (UrlValidator.isConfirmableExternalScheme(scheme)) {
-                        onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                        val allowed = actionGate.canHandleUserGesture(
+                            isAccountActive = isAccountActive?.invoke(accountId) == true,
+                            isLocked = isLockedPaused,
+                            hasGesture = request.hasGesture(),
+                        )
+                        if (allowed) {
+                            onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                        }
                     }
                     return true
                 }
@@ -870,6 +1041,7 @@ class WebViewSessionManager(private val appContext: Context) {
             profile.cookieManager.setAcceptThirdPartyCookies(popupWebView, thirdPartyCookiesEnabled)
 
             configureSecureSettings(popupWebView, allowMultipleWindows = false, desktopMode = false)
+            attachTouchTracker(popupWebView, accountId)
             popupWebView.addJavascriptInterface(
                 BlobDownloadBridge(accountId = accountId, fromPopup = true),
                 BLOB_BRIDGE_NAME,
@@ -916,6 +1088,16 @@ class WebViewSessionManager(private val appContext: Context) {
                     fileChooserParams: FileChooserParams?,
                 ): Boolean {
                     if (filePathCallback == null) return false
+                    val allowed = actionGate.canHandleFileChooser(
+                        isAccountActive = isAccountActive?.invoke(accountId) == true,
+                        isLocked = isLockedPaused,
+                        nowElapsedMs = SystemClock.elapsedRealtime(),
+                        accountId = accountId,
+                    )
+                    if (!allowed) {
+                        filePathCallback.onReceiveValue(null)
+                        return false
+                    }
                     val handler = onFileChooserRequested
                     if (handler == null) {
                         filePathCallback.onReceiveValue(null)
@@ -925,7 +1107,7 @@ class WebViewSessionManager(private val appContext: Context) {
                 }
 
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    if (view == null) {
+                    if (view == null || isLockedPaused) {
                         callback?.onCustomViewHidden()
                         return
                     }
@@ -959,7 +1141,14 @@ class WebViewSessionManager(private val appContext: Context) {
                     val scheme = uri.scheme?.lowercase().orEmpty()
                     if (scheme == "https") return false
                     if (UrlValidator.isConfirmableExternalScheme(scheme)) {
-                        onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                        val allowed = actionGate.canHandleUserGesture(
+                            isAccountActive = isAccountActive?.invoke(accountId) == true,
+                            isLocked = isLockedPaused,
+                            hasGesture = request.hasGesture(),
+                        )
+                        if (allowed) {
+                            onExternalLinkRequested?.invoke(uri.toString(), scheme)
+                        }
                     }
                     return true
                 }
@@ -1089,6 +1278,16 @@ class WebViewSessionManager(private val appContext: Context) {
         return mobileUa
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachTouchTracker(webView: WebView, accountId: Long) {
+        webView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                actionGate.recordUserTouch(accountId, SystemClock.elapsedRealtime())
+            }
+            false
+        }
+    }
+
     private fun attachDownloadListener(
         webView: WebView,
         accountId: Long,
@@ -1096,12 +1295,22 @@ class WebViewSessionManager(private val appContext: Context) {
         fromPopup: Boolean,
     ) {
         // Route HTTPS downloads via DownloadManager using ONLY this profile's cookies,
-        // and route same-origin blob: downloads securely for the active account.
+        // and route same-origin blob: downloads securely for the active account on user gesture.
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val allowed = actionGate.canTriggerDownload(
+                accountId = accountId,
+                isAccountActive = isAccountActive?.invoke(accountId) == true,
+                isLocked = isLockedPaused,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+            )
+            if (!allowed) {
+                return@setDownloadListener
+            }
             val safeUrl = url?.trim().orEmpty()
             when {
                 safeUrl.startsWith("https://", ignoreCase = true) -> {
                     startHttpsDownload(
+                        accountId = accountId,
                         safeUrl = safeUrl,
                         userAgent = userAgent,
                         contentDisposition = contentDisposition,
@@ -1133,17 +1342,21 @@ class WebViewSessionManager(private val appContext: Context) {
     }
 
     private fun startHttpsDownload(
+        accountId: Long,
         safeUrl: String,
         userAgent: String?,
         contentDisposition: String?,
         mimetype: String?,
         profileName: String,
     ) {
+        if (isLockedPaused || isAccountActive?.invoke(accountId) != true) {
+            return
+        }
         if (needsLegacyStoragePermission()) {
             val requester = onStoragePermissionNeeded
             if (requester != null) {
                 requester.invoke {
-                    startHttpsDownload(safeUrl, userAgent, contentDisposition, mimetype, profileName)
+                    startHttpsDownload(accountId, safeUrl, userAgent, contentDisposition, mimetype, profileName)
                 }
             } else {
                 onDownloadEvent?.invoke(DownloadEvent.Failed(sanitizeFileName(URLUtil.guessFileName(safeUrl, contentDisposition, mimetype))))
@@ -1204,8 +1417,8 @@ class WebViewSessionManager(private val appContext: Context) {
             return
         }
 
-        // Strictly allow blob: downloads only from the currently active account.
-        if (isAccountActive?.invoke(accountId) != true) {
+        // Strictly allow blob: downloads only from the currently active unlocked account.
+        if (isLockedPaused || isAccountActive?.invoke(accountId) != true) {
             onDownloadEvent?.invoke(DownloadEvent.Unsupported)
             return
         }
@@ -1347,7 +1560,7 @@ class WebViewSessionManager(private val appContext: Context) {
             val pending = pendingBlobTokens.remove(token) ?: return
             val expired = System.currentTimeMillis() - pending.createdAtMs > BLOB_TOKEN_TTL_MS
             if (expired || pending.accountId != accountId || pending.fromPopup != fromPopup) return
-            if (isAccountActive?.invoke(accountId) != true) return
+            if (isLockedPaused || isAccountActive?.invoke(accountId) != true) return
             if (base64Data.length > MAX_BLOB_BASE64_LENGTH) {
                 onDownloadEvent?.invoke(DownloadEvent.BlobTooLarge)
                 return
@@ -1414,6 +1627,7 @@ class WebViewSessionManager(private val appContext: Context) {
 
     private fun destroyWebViewInstance(webView: WebView) {
         runCatching {
+            webView.setOnTouchListener(null)
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.removeJavascriptInterface(BLOB_BRIDGE_NAME)
             webView.stopLoading()
@@ -1477,7 +1691,9 @@ class WebViewSessionManager(private val appContext: Context) {
     )
 
     companion object {
+        const val MIN_ACTIVE_WEBVIEWS = 1
         const val MAX_ACTIVE_WEBVIEWS = 4
+        const val MAX_ALLOWED_WEBVIEWS = 20
         private const val TAG = "WebViewSessionManager"
         private const val BLOB_BRIDGE_NAME = "SessionSwitcherBlob"
         private const val MAX_BLOB_BYTES = 25 * 1024 * 1024 // 25 MB

@@ -35,6 +35,8 @@ object AppLockHelper {
         activity: FragmentActivity,
         onSuccess: () -> Unit,
         onError: (message: String, isCancelled: Boolean) -> Unit,
+        title: String? = null,
+        subtitle: String? = null,
     ) {
         val executor = ContextCompat.getMainExecutor(activity)
         val prompt = BiometricPrompt(
@@ -57,8 +59,8 @@ object AppLockHelper {
         )
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(activity.getString(R.string.lock_prompt_title))
-            .setSubtitle(activity.getString(R.string.lock_prompt_subtitle))
+            .setTitle(title ?: activity.getString(R.string.lock_prompt_title))
+            .setSubtitle(subtitle ?: activity.getString(R.string.lock_prompt_subtitle))
             .setAllowedAuthenticators(ALLOWED_AUTHENTICATORS)
             .build()
 

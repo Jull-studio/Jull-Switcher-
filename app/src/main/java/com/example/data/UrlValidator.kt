@@ -113,11 +113,65 @@ object UrlValidator {
         if (LOGIN_PATH_KEYWORDS.any { path.contains(it) }) return true
 
         val query = uri.rawQuery.orEmpty().lowercase(Locale.ROOT)
-        if (query.isNotEmpty()) {
-            val keys = query.split('&').map { it.substringBefore('=') }
-            if (keys.any { SENSITIVE_QUERY_KEYS.contains(it) }) return true
-        }
+        if (hasSensitiveParam(query)) return true
+
+        val fragment = uri.rawFragment.orEmpty().lowercase(Locale.ROOT)
+        if (hasSensitiveParam(fragment)) return true
+
         return false
+    }
+
+    private fun hasSensitiveParam(rawParams: String): Boolean {
+        if (rawParams.isEmpty()) return false
+        val keys = rawParams.split('&', ';').map { it.substringBefore('=').trim() }
+        return keys.any { SENSITIVE_QUERY_KEYS.contains(it) }
+    }
+
+    /**
+     * Returns a privacy-safe URL suitable for persisting as last_url:
+     * skips login/OAuth/token URLs entirely and strips query parameters and fragments.
+     */
+    fun sanitizeLastUrlForPersistence(url: String?): String? {
+        if (!isSafeWebUrl(url)) return null
+        if (isLikelyLoginUrl(url)) return null
+        return stripQueryAndFragment(url)
+    }
+
+    private val CLEAR_LOGIN_PATH_SEGMENTS = listOf(
+        "/login",
+        "/log-in",
+        "/signin",
+        "/sign-in",
+        "/session/new",
+        "/users/sign_in",
+        "/oauth/authorize",
+        "/oauth2/authorize",
+        "/v3/signin",
+    )
+
+    private val CLEAR_LOGIN_HOSTS = setOf(
+        "accounts.google.com",
+        "login.microsoftonline.com",
+        "login.live.com",
+        "appleid.apple.com",
+    )
+
+    /**
+     * Strictly conservative detector returning true ONLY when the URL clearly represents
+     * a sign-in/login screen (used to display "Perlu login"). All ambiguous pages return false
+     * so the UI reports "Belum diketahui" rather than guessing.
+     */
+    fun isClearlyLoginPageUrl(url: String?): Boolean {
+        if (!isSafeWebUrl(url)) return false
+        val uri = runCatching { URI(url!!.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.").orEmpty()
+        val path = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
+        if (host in CLEAR_LOGIN_HOSTS && CLEAR_LOGIN_PATH_SEGMENTS.any { path.contains(it) }) {
+            return true
+        }
+        return CLEAR_LOGIN_PATH_SEGMENTS.any { seg ->
+            path == seg || path == "$seg/" || path.startsWith("$seg/") || path.endsWith(seg)
+        }
     }
 
     fun extractHost(url: String): String {

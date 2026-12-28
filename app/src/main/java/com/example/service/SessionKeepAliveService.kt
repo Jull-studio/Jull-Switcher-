@@ -67,8 +67,15 @@ class SessionKeepAliveService : Service() {
             }
 
             else -> {
+                if (stopRequested) {
+                    _isRunning.value = false
+                    stopForegroundSafely()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 0) ?: 0
-                val notification = buildNotification(activeCount)
+                val maxLimit = intent?.getIntExtra(EXTRA_MAX_LIMIT, 4)?.coerceIn(1, 20) ?: 4
+                val notification = buildNotification(activeCount, maxLimit)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         startForeground(
@@ -98,8 +105,20 @@ class SessionKeepAliveService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
+        stopForegroundSafely()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun stopForegroundSafely() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -117,7 +136,7 @@ class SessionKeepAliveService : Service() {
         }
     }
 
-    private fun buildNotification(activeCount: Int): Notification {
+    private fun buildNotification(activeCount: Int, maxLimit: Int): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -142,7 +161,7 @@ class SessionKeepAliveService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_session_switcher)
             .setContentTitle(getString(R.string.fgs_notification_title))
-            .setContentText(getString(R.string.fgs_notification_body, activeCount))
+            .setContentText(getString(R.string.fgs_notification_body, activeCount, maxLimit))
             .setContentIntent(openPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -161,19 +180,25 @@ class SessionKeepAliveService : Service() {
         const val ACTION_START_OR_UPDATE = "com.example.action.FGS_UPDATE"
         const val ACTION_STOP = "com.example.action.FGS_STOP"
         const val EXTRA_ACTIVE_COUNT = "extra_active_count"
+        const val EXTRA_MAX_LIMIT = "extra_max_limit"
         const val EXTRA_PERSIST_OFF = "extra_persist_off"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        @Volatile
+        private var stopRequested: Boolean = false
+
         /**
          * Returns true if startForegroundService was accepted by the OS, false if denied
          * (including ForegroundServiceStartNotAllowedException on Android 12+).
          */
-        fun startOrUpdate(context: Context, activeCount: Int): Boolean {
+        fun startOrUpdate(context: Context, activeCount: Int, maxLimit: Int = 4): Boolean {
+            stopRequested = false
             val intent = Intent(context, SessionKeepAliveService::class.java).apply {
                 action = ACTION_START_OR_UPDATE
                 putExtra(EXTRA_ACTIVE_COUNT, activeCount)
+                putExtra(EXTRA_MAX_LIMIT, maxLimit.coerceIn(1, 20))
             }
             return try {
                 ContextCompat.startForegroundService(context, intent)
@@ -192,15 +217,12 @@ class SessionKeepAliveService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!_isRunning.value) return
-            val intent = Intent(context, SessionKeepAliveService::class.java).apply {
-                action = ACTION_STOP
-                putExtra(EXTRA_PERSIST_OFF, false)
-            }
+            stopRequested = true
+            _isRunning.value = false
             runCatching {
-                context.startService(intent)
-            }.onFailure {
-                _isRunning.value = false
+                context.stopService(Intent(context, SessionKeepAliveService::class.java))
+            }.onFailure { err ->
+                Log.w(TAG, "Gagal menghentikan SessionKeepAliveService", err)
             }
         }
     }

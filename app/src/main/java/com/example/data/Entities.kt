@@ -8,6 +8,11 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 
+object AccountLoginStatus {
+    const val UNKNOWN = "UNKNOWN"
+    const val NEEDS_LOGIN = "NEEDS_LOGIN"
+}
+
 @Entity(tableName = "web_apps")
 data class WebAppEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -49,6 +54,18 @@ data class AccountEntity(
     @ColumnInfo(name = "usage_last_checked_at") val usageLastCheckedAt: Long = 0L,
     @ColumnInfo(name = "usage_reminder_scheduled") val usageReminderScheduled: Boolean = false,
     @ColumnInfo(name = "desktop_mode") val desktopMode: Boolean = false,
+    @ColumnInfo(name = "usage_last_check_failed") val usageLastCheckFailed: Boolean = false,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
+    @ColumnInfo(name = "login_status") val loginStatus: String = AccountLoginStatus.UNKNOWN,
+)
+
+@Entity(tableName = "prompt_templates")
+data class PromptTemplateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val content: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
 )
 
 data class AppWithAccounts(

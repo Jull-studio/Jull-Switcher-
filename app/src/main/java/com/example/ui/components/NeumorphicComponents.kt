@@ -304,7 +304,7 @@ fun FloatingDockBar(
                     ) {
                         Icon(
                             imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = stringResource(item.labelRes),
+                            contentDescription = null,
                             tint = fgColor,
                             modifier = Modifier.size(20.dp),
                         )

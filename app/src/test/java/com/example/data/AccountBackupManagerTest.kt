@@ -85,4 +85,16 @@ class AccountBackupManagerTest {
         assertNull(AccountBackupManager.parseFromJson("""{"format":"session_switcher_backup","version":99,"apps":[]}"""))
         assertNull(AccountBackupManager.parseFromJson("""{"format":"session_switcher_backup","version":1}"""))
     }
+
+    @Test
+    fun readStreamWithLimit_andParseFromJson_rejectOversizedPayload() {
+        val small = """{"format":"session_switcher_backup","version":1,"apps":[]}"""
+        assertEquals(
+            small,
+            AccountBackupManager.readStreamWithLimit(small.byteInputStream(Charsets.UTF_8), maxBytes = 1024),
+        )
+        val oversized = "a".repeat(AccountBackupManager.MAX_BACKUP_BYTES + 1)
+        assertNull(AccountBackupManager.readStreamWithLimit(oversized.byteInputStream(Charsets.UTF_8)))
+        assertNull(AccountBackupManager.parseFromJson(oversized))
+    }
 }

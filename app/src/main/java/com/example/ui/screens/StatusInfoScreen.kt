@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
@@ -32,16 +33,22 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -83,10 +91,12 @@ fun StatusInfoScreen(
     onToggleAppLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
+    onSetMaxActiveSessions: (Int) -> Unit = {},
     onToggleFlagSecure: (Boolean) -> Unit,
     onToggleWebDarkMode: (Boolean) -> Unit,
     onToggleThirdPartyCookies: (Boolean) -> Unit,
     onTestResetNotification: () -> Unit,
+    onOpenPromptTemplates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -115,10 +125,12 @@ fun StatusInfoScreen(
                 onToggleAppLock = onToggleAppLock,
                 onLockNow = onLockNow,
                 onToggleKeepAlive = onToggleKeepAlive,
+                onSetMaxActiveSessions = onSetMaxActiveSessions,
                 onToggleFlagSecure = onToggleFlagSecure,
                 onToggleWebDarkMode = onToggleWebDarkMode,
                 onToggleThirdPartyCookies = onToggleThirdPartyCookies,
                 onTestResetNotification = onTestResetNotification,
+                onOpenPromptTemplates = onOpenPromptTemplates,
                 onOpenAbout = { showAbout = true },
             )
         }
@@ -132,10 +144,12 @@ private fun SettingsMainContent(
     onToggleAppLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
     onToggleKeepAlive: (Boolean) -> Unit,
+    onSetMaxActiveSessions: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
     onToggleWebDarkMode: (Boolean) -> Unit,
     onToggleThirdPartyCookies: (Boolean) -> Unit,
     onTestResetNotification: () -> Unit,
+    onOpenPromptTemplates: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val snapshot = uiState.poolSnapshot
@@ -214,19 +228,115 @@ private fun SettingsMainContent(
         }
 
         item(key = "group_sessions") {
+            var sliderDraft by remember(runtime.maxActiveSessions) {
+                mutableFloatStateOf(runtime.maxActiveSessions.toFloat())
+            }
+            val displayLimit = sliderDraft.roundToInt().coerceIn(
+                WebViewSessionManager.MIN_ACTIVE_WEBVIEWS,
+                WebViewSessionManager.MAX_ALLOWED_WEBVIEWS,
+            )
+
             SettingsGroupCard(title = stringResource(R.string.settings_group_sessions)) {
                 SettingsToggleRow(
                     title = stringResource(R.string.settings_keep_alive_title),
                     subtitle = if (runtime.isServiceRunning) {
                         stringResource(R.string.settings_keep_alive_desc_running, activeCount)
                     } else {
-                        stringResource(R.string.settings_keep_alive_desc)
+                        stringResource(R.string.settings_keep_alive_desc, runtime.maxActiveSessions)
                     },
                     subtitleColor = if (runtime.isServiceRunning) NeuSuccess else NeuTextSecondary,
                     checked = runtime.keepAliveEnabled,
                     onCheckedChange = onToggleKeepAlive,
                     testTag = "keep_alive_switch",
                 )
+
+                SettingsRowDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_session_limit_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NeuTextPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_session_limit_value, displayLimit),
+                            style = MonoCaptionStyle,
+                            color = if (displayLimit > 6) NeuWarning else NeuAccent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    (if (displayLimit > 6) NeuWarning else NeuAccent).copy(alpha = 0.14f),
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("session_limit_value"),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_session_limit_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NeuTextSecondary,
+                    )
+                    Slider(
+                        value = sliderDraft,
+                        onValueChange = { sliderDraft = it },
+                        onValueChangeFinished = {
+                            onSetMaxActiveSessions(displayLimit)
+                        },
+                        valueRange = WebViewSessionManager.MIN_ACTIVE_WEBVIEWS.toFloat()..
+                            WebViewSessionManager.MAX_ALLOWED_WEBVIEWS.toFloat(),
+                        steps = WebViewSessionManager.MAX_ALLOWED_WEBVIEWS -
+                            WebViewSessionManager.MIN_ACTIVE_WEBVIEWS - 1,
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (displayLimit > 6) NeuWarning else NeuAccent,
+                            activeTrackColor = if (displayLimit > 6) NeuWarning else NeuAccent,
+                            inactiveTrackColor = NeuSurfaceSunken,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("session_limit_slider"),
+                    )
+                    if (displayLimit > 6) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NeuWarning.copy(alpha = 0.12f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("session_limit_ram_warning"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = NeuWarning,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_session_limit_ram_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NeuWarning,
+                            )
+                        }
+                    } else if (displayLimit == 1) {
+                        Text(
+                            text = stringResource(R.string.settings_session_limit_dual_disabled_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NeuTextSecondary,
+                            modifier = Modifier.testTag("session_limit_dual_note"),
+                        )
+                    }
+                }
             }
         }
 
@@ -252,6 +362,15 @@ private fun SettingsMainContent(
 
         item(key = "group_other") {
             SettingsGroupCard(title = stringResource(R.string.settings_group_other)) {
+                SettingsActionRow(
+                    title = stringResource(R.string.templates_menu_title),
+                    subtitle = stringResource(R.string.templates_settings_desc),
+                    icon = Icons.Outlined.Description,
+                    showChevron = true,
+                    onClick = onOpenPromptTemplates,
+                    testTag = "settings_prompt_templates_row",
+                )
+                SettingsRowDivider()
                 SettingsActionRow(
                     title = stringResource(R.string.settings_test_notif_title),
                     subtitle = stringResource(R.string.settings_test_notif_desc),
@@ -393,32 +512,45 @@ private fun AboutInfoContent(
                     useMono = true,
                 )
 
+                val maxSessions = uiState.runtimeState.maxActiveSessions.coerceAtLeast(1)
                 StatusMetricRow(
                     label = stringResource(R.string.about_active_sessions_label),
-                    value = stringResource(R.string.status_active_tabs_value, activeCount),
+                    value = stringResource(R.string.status_active_tabs_value, activeCount, maxSessions),
                     valueColor = NeuAccent,
                     icon = Icons.Outlined.Memory,
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    repeat(WebViewSessionManager.MAX_ACTIVE_WEBVIEWS) { index ->
-                        val filled = index < activeCount
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (filled) NeuAccent else NeuBase)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (filled) NeuAccent else NeuOutline,
-                                    shape = RoundedCornerShape(4.dp),
-                                ),
-                        )
+                if (maxSessions <= 8) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repeat(maxSessions) { index ->
+                            val filled = index < activeCount
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (filled) NeuAccent else NeuBase)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (filled) NeuAccent else NeuOutline,
+                                        shape = RoundedCornerShape(4.dp),
+                                    ),
+                            )
+                        }
                     }
+                } else {
+                    LinearProgressIndicator(
+                        progress = { (activeCount.toFloat() / maxSessions.toFloat()).coerceIn(0f, 1f) },
+                        color = if (maxSessions > 6) NeuWarning else NeuAccent,
+                        trackColor = NeuBase,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
                 }
 
                 Row(

@@ -71,7 +71,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Mempertahankan maksimal 4 sesi WebView multi-profil aktif sesuai permintaan pengguna agar halaman tidak dimuat ulang." />
+                android:value="Mempertahankan sesi WebView multi-profil aktif sesuai batas pilihan pengguna agar halaman tidak dimuat ulang." />
         </service>
 
         <provider

@@ -57,6 +57,10 @@ class SessionDatabaseMigrationTest {
                             "INSERT INTO accounts (id, app_id, display_name, profile_name, label, color_hex, last_url, last_opened_at, created_at) " +
                                 "VALUES (10, 1, 'Akun Lama', 'acct_legacy_1', 'Kuliah', '#7DA2FF', 'https://muse.ai/home', 200, 150)",
                         )
+                        db.execSQL(
+                            "INSERT INTO accounts (id, app_id, display_name, profile_name, label, color_hex, last_url, last_opened_at, created_at) " +
+                                "VALUES (11, 1, 'Akun Kedua', 'acct_legacy_2', 'Kerja', '#5CE1C6', 'https://muse.ai/chat', 250, 160)",
+                        )
                     }
 
                     override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -68,22 +72,50 @@ class SessionDatabaseMigrationTest {
         try {
             SessionDatabase.MIGRATION_1_2.migrate(db)
             SessionDatabase.MIGRATION_2_3.migrate(db)
+            SessionDatabase.MIGRATION_3_4.migrate(db)
+            SessionDatabase.MIGRATION_4_5.migrate(db)
+            SessionDatabase.MIGRATION_5_6.migrate(db)
 
-            db.query("SELECT display_name, profile_name, usage_percent, usage_last_checked_at, usage_reminder_scheduled, desktop_mode FROM accounts WHERE id = 10").use { c ->
+            db.query(
+                "SELECT id, display_name, profile_name, usage_percent, usage_last_checked_at, usage_reminder_scheduled, desktop_mode, usage_last_check_failed, sort_order, login_status " +
+                    "FROM accounts ORDER BY sort_order ASC",
+            ).use { c ->
                 assertEquals(true, c.moveToFirst())
-                assertEquals("Akun Lama", c.getString(0))
-                assertEquals("acct_legacy_1", c.getString(1))
-                assertEquals(true, c.isNull(2))
-                assertEquals(0L, c.getLong(3))
-                assertEquals(0, c.getInt(4))
+                assertEquals(10L, c.getLong(0))
+                assertEquals("Akun Lama", c.getString(1))
+                assertEquals("acct_legacy_1", c.getString(2))
+                assertEquals(true, c.isNull(3))
+                assertEquals(0L, c.getLong(4))
                 assertEquals(0, c.getInt(5))
+                assertEquals(0, c.getInt(6))
+                assertEquals(0, c.getInt(7))
+                assertEquals(0, c.getInt(8))
+                assertEquals("UNKNOWN", c.getString(9))
+
+                assertEquals(true, c.moveToNext())
+                assertEquals(11L, c.getLong(0))
+                assertEquals(1, c.getInt(8))
+                assertEquals("UNKNOWN", c.getString(9))
             }
 
-            // Confirm desktop_mode column is writable after migration.
-            db.execSQL("UPDATE accounts SET desktop_mode = 1 WHERE id = 10")
-            db.query("SELECT desktop_mode FROM accounts WHERE id = 10").use { c ->
+            // Confirm desktop_mode, usage_last_check_failed, sort_order, and login_status are writable.
+            db.execSQL("UPDATE accounts SET desktop_mode = 1, usage_last_check_failed = 1, sort_order = 5, login_status = 'NEEDS_LOGIN' WHERE id = 10")
+            db.query("SELECT desktop_mode, usage_last_check_failed, sort_order, login_status FROM accounts WHERE id = 10").use { c ->
                 assertEquals(true, c.moveToFirst())
                 assertEquals(1, c.getInt(0))
+                assertEquals(1, c.getInt(1))
+                assertEquals(5, c.getInt(2))
+                assertEquals("NEEDS_LOGIN", c.getString(3))
+            }
+
+            // Confirm prompt_templates table exists and accepts inserts/queries after MIGRATION_5_6.
+            db.execSQL(
+                "INSERT INTO prompt_templates (title, content, created_at, updated_at) VALUES ('Ringkas', 'Tolong ringkas teks ini.', 1000, 1000)",
+            )
+            db.query("SELECT title, content FROM prompt_templates").use { c ->
+                assertEquals(true, c.moveToFirst())
+                assertEquals("Ringkas", c.getString(0))
+                assertEquals("Tolong ringkas teks ini.", c.getString(1))
             }
         } finally {
             db.close()

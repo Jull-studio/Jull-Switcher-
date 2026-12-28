@@ -61,8 +61,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.AccountEntity
+import com.example.data.AccountLoginStatus
 import com.example.data.AccountSessionItem
 import com.example.data.AppWithAccounts
 import com.example.data.UrlValidator
@@ -85,6 +102,7 @@ import com.example.ui.theme.NeuSurfaceElevated
 import com.example.ui.theme.NeuTextMuted
 import com.example.ui.theme.NeuTextPrimary
 import com.example.ui.theme.NeuTextSecondary
+import com.example.ui.theme.NeuWarning
 
 @Composable
 fun ManageAccountsScreen(
@@ -93,6 +111,7 @@ fun ManageAccountsScreen(
     onAddApp: () -> Unit,
     onEditApp: (WebAppEntity) -> Unit,
     onDeleteApp: (AppWithAccounts) -> Unit,
+    onHibernateAllApp: (AppWithAccounts) -> Unit = {},
     onAddAccount: (Long) -> Unit,
     onOpenAccount: (Long) -> Unit,
     onEditAccount: (AccountEntity) -> Unit,
@@ -100,8 +119,14 @@ fun ManageAccountsScreen(
     onDeleteAccount: (AccountSessionItem) -> Unit,
     onHibernateAccount: (AccountSessionItem) -> Unit,
     onWakeAccount: (AccountSessionItem) -> Unit,
+    onCreateShortcut: (AccountSessionItem) -> Unit = {},
+    onReorderAccounts: (List<Long>) -> Unit = {},
+    onRetryProfileCleanup: (Long) -> Unit = {},
+    onDismissProfileCleanup: (Long) -> Unit = {},
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onExportEncryptedBackup: () -> Unit = {},
+    onImportEncryptedBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var backupMenuExpanded by remember { mutableStateOf(false) }
@@ -205,6 +230,47 @@ fun ManageAccountsScreen(
                                     },
                                     modifier = Modifier.testTag("backup_import_button"),
                                 )
+                                HorizontalDivider(color = NeuOutline)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.encrypted_backup_export_action),
+                                            color = NeuTextPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = null,
+                                            tint = NeuAccent,
+                                        )
+                                    },
+                                    onClick = {
+                                        backupMenuExpanded = false
+                                        onExportEncryptedBackup()
+                                    },
+                                    modifier = Modifier.testTag("backup_encrypted_export_button"),
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.encrypted_backup_import_action),
+                                            color = NeuTextPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.LockOpen,
+                                            contentDescription = null,
+                                            tint = NeuTextSecondary,
+                                        )
+                                    },
+                                    onClick = {
+                                        backupMenuExpanded = false
+                                        onImportEncryptedBackup()
+                                    },
+                                    modifier = Modifier.testTag("backup_encrypted_import_button"),
+                                )
                             }
                         }
                     }
@@ -212,6 +278,14 @@ fun ManageAccountsScreen(
 
                 if (uiState.isReady && !uiState.poolSnapshot.isMultiProfileSupported) {
                     MultiProfileWarningCard()
+                }
+
+                uiState.runtimeState.pendingCleanups.values.forEach { pending ->
+                    ProfileCleanupBanner(
+                        pending = pending,
+                        onRetry = { onRetryProfileCleanup(pending.accountId) },
+                        onDismiss = { onDismissProfileCleanup(pending.accountId) },
+                    )
                 }
             }
         }
@@ -282,6 +356,7 @@ fun ManageAccountsScreen(
                     hibernatedIds = uiState.runtimeState.hibernatedAccountIds,
                     onEditApp = { onEditApp(group.app) },
                     onDeleteApp = { onDeleteApp(group) },
+                    onHibernateAllApp = { onHibernateAllApp(group) },
                     onAddAccount = { onAddAccount(group.app.id) },
                     onOpenAccount = onOpenAccount,
                     onEditAccount = onEditAccount,
@@ -291,6 +366,10 @@ fun ManageAccountsScreen(
                     onWakeAccount = { account ->
                         onWakeAccount(AccountSessionItem(account, group.app))
                     },
+                    onCreateShortcut = { account ->
+                        onCreateShortcut(AccountSessionItem(account, group.app))
+                    },
+                    onReorderAccounts = onReorderAccounts,
                     onLogoutAccount = { account ->
                         onLogoutAccount(AccountSessionItem(account, group.app))
                     },
@@ -312,15 +391,25 @@ private fun WebAppGroupCard(
     hibernatedIds: Set<Long>,
     onEditApp: () -> Unit,
     onDeleteApp: () -> Unit,
+    onHibernateAllApp: () -> Unit,
     onAddAccount: () -> Unit,
     onOpenAccount: (Long) -> Unit,
     onEditAccount: (AccountEntity) -> Unit,
     onHibernateAccount: (AccountEntity) -> Unit,
     onWakeAccount: (AccountEntity) -> Unit,
+    onCreateShortcut: (AccountEntity) -> Unit,
+    onReorderAccounts: (List<Long>) -> Unit,
     onLogoutAccount: (AccountEntity) -> Unit,
     onDeleteAccount: (AccountEntity) -> Unit,
 ) {
     var appMenuExpanded by remember { mutableStateOf(false) }
+    var localAccounts by remember(group.accounts) { mutableStateOf(group.accounts) }
+    var draggedAccountId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val rowHeightsPx = remember { mutableStateMapOf<Long, Int>() }
+    val density = LocalDensity.current
+    val fallbackRowHeightPx = remember(density) { with(density) { 68.dp.toPx() } }
+    val rowGapPx = remember(density) { with(density) { 8.dp.toPx() } }
 
     Column(
         modifier = Modifier
@@ -381,7 +470,7 @@ private fun WebAppGroupCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.manage_add_account),
+                    contentDescription = stringResource(R.string.manage_add_account_for_app_desc, group.app.name),
                     tint = NeuAccent,
                     modifier = Modifier.size(20.dp),
                 )
@@ -394,7 +483,7 @@ private fun WebAppGroupCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = group.app.name,
+                        contentDescription = stringResource(R.string.manage_app_menu_desc, group.app.name),
                         tint = NeuTextSecondary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -418,6 +507,27 @@ private fun WebAppGroupCard(
                             onEditApp()
                         },
                         modifier = Modifier.testTag("edit_app_${group.app.id}"),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.action_hibernate_all_app),
+                                color = if (group.accounts.isNotEmpty()) NeuTextPrimary else NeuTextMuted,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Bedtime,
+                                contentDescription = null,
+                                tint = if (group.accounts.isNotEmpty()) NeuTextSecondary else NeuTextMuted,
+                            )
+                        },
+                        enabled = group.accounts.isNotEmpty(),
+                        onClick = {
+                            appMenuExpanded = false
+                            onHibernateAllApp()
+                        },
+                        modifier = Modifier.testTag("hibernate_all_app_${group.app.id}"),
                     )
                     HorizontalDivider(color = NeuOutline)
                     DropdownMenuItem(
@@ -472,18 +582,124 @@ private fun WebAppGroupCard(
                             .padding(12.dp),
                     )
                 } else {
-                    group.accounts.forEach { account ->
-                        AccountRowItem(
-                            account = account,
-                            isActiveInMemory = activeInMemoryIds.contains(account.id),
-                            isHibernated = hibernatedIds.contains(account.id),
-                            onOpen = { onOpenAccount(account.id) },
-                            onEdit = { onEditAccount(account) },
-                            onHibernate = { onHibernateAccount(account) },
-                            onWake = { onWakeAccount(account) },
-                            onLogout = { onLogoutAccount(account) },
-                            onDelete = { onDeleteAccount(account) },
-                        )
+                    val moveUpLabel = stringResource(R.string.reorder_move_up)
+                    val moveDownLabel = stringResource(R.string.reorder_move_down)
+                    val canReorder = localAccounts.size > 1
+                    val originalIds = group.accounts.map { it.id }
+
+                    localAccounts.forEachIndexed { index, account ->
+                        key(account.id) {
+                            val isDragging = draggedAccountId == account.id
+                            val moveUpAction = if (index > 0) {
+                                CustomAccessibilityAction(moveUpLabel) {
+                                    val mutable = localAccounts.toMutableList()
+                                    val moved = mutable.removeAt(index)
+                                    mutable.add(index - 1, moved)
+                                    localAccounts = mutable
+                                    onReorderAccounts(mutable.map { it.id })
+                                    true
+                                }
+                            } else {
+                                null
+                            }
+                            val moveDownAction = if (index < localAccounts.lastIndex) {
+                                CustomAccessibilityAction(moveDownLabel) {
+                                    val mutable = localAccounts.toMutableList()
+                                    val moved = mutable.removeAt(index)
+                                    mutable.add(index + 1, moved)
+                                    localAccounts = mutable
+                                    onReorderAccounts(mutable.map { it.id })
+                                    true
+                                }
+                            } else {
+                                null
+                            }
+                            val accessibilityMoves = listOfNotNull(moveUpAction, moveDownAction)
+
+                            AccountRowItem(
+                                account = account,
+                                isActiveInMemory = activeInMemoryIds.contains(account.id),
+                                isHibernated = hibernatedIds.contains(account.id),
+                                showDragHandle = canReorder,
+                                isDragging = isDragging,
+                                dragModifier = if (canReorder) {
+                                    Modifier.pointerInput(account.id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggedAccountId = account.id
+                                                dragOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedAccountId = null
+                                                dragOffsetY = 0f
+                                                val currentIds = localAccounts.map { it.id }
+                                                if (currentIds != originalIds) {
+                                                    onReorderAccounts(currentIds)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                draggedAccountId = null
+                                                dragOffsetY = 0f
+                                                val currentIds = localAccounts.map { it.id }
+                                                if (currentIds != originalIds) {
+                                                    onReorderAccounts(currentIds)
+                                                }
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetY += dragAmount.y
+                                                val curIdx = localAccounts.indexOfFirst { it.id == account.id }
+                                                if (curIdx == -1) return@detectDragGesturesAfterLongPress
+                                                if (dragOffsetY > 0f && curIdx < localAccounts.lastIndex) {
+                                                    val nextId = localAccounts[curIdx + 1].id
+                                                    val step = (rowHeightsPx[nextId]?.toFloat() ?: fallbackRowHeightPx) + rowGapPx
+                                                    if (dragOffsetY >= step * 0.55f) {
+                                                        val mutable = localAccounts.toMutableList()
+                                                        val moved = mutable.removeAt(curIdx)
+                                                        mutable.add(curIdx + 1, moved)
+                                                        localAccounts = mutable
+                                                        dragOffsetY -= step
+                                                    }
+                                                } else if (dragOffsetY < 0f && curIdx > 0) {
+                                                    val prevId = localAccounts[curIdx - 1].id
+                                                    val step = (rowHeightsPx[prevId]?.toFloat() ?: fallbackRowHeightPx) + rowGapPx
+                                                    if (dragOffsetY <= -step * 0.55f) {
+                                                        val mutable = localAccounts.toMutableList()
+                                                        val moved = mutable.removeAt(curIdx)
+                                                        mutable.add(curIdx - 1, moved)
+                                                        localAccounts = mutable
+                                                        dragOffsetY += step
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                                rowModifier = Modifier
+                                    .onSizeChanged { size -> rowHeightsPx[account.id] = size.height }
+                                    .zIndex(if (isDragging) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) dragOffsetY else 0f
+                                        scaleX = if (isDragging) 1.02f else 1f
+                                        scaleY = if (isDragging) 1.02f else 1f
+                                        shadowElevation = if (isDragging) 12f else 0f
+                                    }
+                                    .semantics {
+                                        if (accessibilityMoves.isNotEmpty()) {
+                                            customActions = accessibilityMoves
+                                        }
+                                    },
+                                onOpen = { onOpenAccount(account.id) },
+                                onEdit = { onEditAccount(account) },
+                                onHibernate = { onHibernateAccount(account) },
+                                onWake = { onWakeAccount(account) },
+                                onCreateShortcut = { onCreateShortcut(account) },
+                                onLogout = { onLogoutAccount(account) },
+                                onDelete = { onDeleteAccount(account) },
+                            )
+                        }
                     }
                 }
             }
@@ -496,26 +712,59 @@ private fun AccountRowItem(
     account: AccountEntity,
     isActiveInMemory: Boolean,
     isHibernated: Boolean,
+    showDragHandle: Boolean,
+    isDragging: Boolean,
+    dragModifier: Modifier,
+    rowModifier: Modifier,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onHibernate: () -> Unit,
     onWake: () -> Unit,
+    onCreateShortcut: () -> Unit,
     onLogout: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val accountColor = parseAccountColor(account.colorHex)
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val sessionStatusText = stringResource(
+        when {
+            isHibernated -> R.string.account_status_sleep
+            isActiveInMemory -> R.string.account_status_active
+            else -> R.string.account_status_saved
+        },
+    )
+    val needsLogin = account.loginStatus == AccountLoginStatus.NEEDS_LOGIN
+    val loginStatusText = stringResource(
+        if (needsLogin) R.string.login_status_needs_login else R.string.login_status_unknown,
+    )
+
     Row(
-        modifier = Modifier
+        modifier = rowModifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .neuSunkenSurface(cornerRadius = 14.dp)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = if (showDragHandle) 2.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
             .testTag("account_row_${account.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (showDragHandle) 4.dp else 8.dp),
     ) {
+        if (showDragHandle) {
+            Box(
+                modifier = dragModifier
+                    .size(48.dp)
+                    .testTag("reorder_handle_${account.id}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragIndicator,
+                    contentDescription = stringResource(R.string.reorder_handle_desc, account.displayName),
+                    tint = if (isDragging) NeuAccent else NeuTextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .size(10.dp)
@@ -530,7 +779,7 @@ private fun AccountRowItem(
             ) {
                 Text(
                     text = account.displayName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = NeuTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -550,16 +799,16 @@ private fun AccountRowItem(
                 }
             }
             Text(
-                text = stringResource(
-                    when {
-                        isHibernated -> R.string.account_status_sleep
-                        isActiveInMemory -> R.string.account_status_active
-                        else -> R.string.account_status_saved
-                    },
-                ),
+                text = "$sessionStatusText · $loginStatusText",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (!isHibernated && isActiveInMemory) NeuSuccess else NeuTextMuted,
+                color = when {
+                    needsLogin -> NeuWarning
+                    !isHibernated && isActiveInMemory -> NeuSuccess
+                    else -> NeuTextMuted
+                },
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("account_login_status_${account.id}"),
             )
         }
 
@@ -577,7 +826,7 @@ private fun AccountRowItem(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.action_open_account_desc, account.displayName),
                     tint = NeuAccent,
                     modifier = Modifier.size(15.dp),
                 )
@@ -596,7 +845,7 @@ private fun AccountRowItem(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = account.displayName,
+                    contentDescription = stringResource(R.string.manage_account_menu_desc, account.displayName),
                     tint = NeuTextSecondary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -655,6 +904,22 @@ private fun AccountRowItem(
                         onEdit()
                     },
                     modifier = Modifier.testTag("edit_account_${account.id}"),
+                )
+
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.action_create_shortcut), color = NeuTextPrimary) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.AddToHomeScreen,
+                            contentDescription = null,
+                            tint = NeuAccent,
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onCreateShortcut()
+                    },
+                    modifier = Modifier.testTag("create_shortcut_${account.id}"),
                 )
 
                 DropdownMenuItem(

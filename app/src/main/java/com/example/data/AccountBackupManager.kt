@@ -1,5 +1,7 @@
 package com.example.data
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,7 +36,28 @@ data class BackupImportSummary(
 object AccountBackupManager {
     private const val FORMAT_ID = "session_switcher_backup"
     private const val FORMAT_VERSION = 1
+    const val MAX_BACKUP_BYTES = 2 * 1024 * 1024 // 2 MB
+    const val MAX_BACKUP_APPS = 200
+    const val MAX_BACKUP_ACCOUNTS = 1000
     private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+
+    /**
+     * Reads UTF-8 backup JSON strictly capped at [maxBytes] to prevent OOM on oversized files.
+     * Returns null if the stream exceeds [maxBytes].
+     */
+    fun readStreamWithLimit(inputStream: InputStream, maxBytes: Int = MAX_BACKUP_BYTES): String? {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return null
+            output.write(buffer, 0, read)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
 
     fun exportToJson(groups: List<AppWithAccounts>): String {
         val appsArray = JSONArray()
@@ -66,25 +89,28 @@ object AccountBackupManager {
     }
 
     fun parseFromJson(rawJson: String): BackupDocument? {
+        if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) return null
         return runCatching {
             val root = JSONObject(rawJson)
             if (root.optString("format") != FORMAT_ID) return null
             if (root.optInt("version", -1) != FORMAT_VERSION) return null
 
             val appsArray = root.optJSONArray("apps") ?: return null
-            val parsedApps = ArrayList<BackupAppRecord>(appsArray.length())
+            val appCount = appsArray.length().coerceAtMost(MAX_BACKUP_APPS)
+            val parsedApps = ArrayList<BackupAppRecord>(appCount)
             var totalAccounts = 0
 
-            for (i in 0 until appsArray.length()) {
+            for (i in 0 until appCount) {
                 val appObj = appsArray.optJSONObject(i) ?: continue
                 val name = appObj.optString("name").trim()
                 val normalizedUrl = UrlValidator.normalizeAndValidate(appObj.optString("url"))
                 if (name.isEmpty() || normalizedUrl == null) continue
 
                 val accountsArray = appObj.optJSONArray("accounts") ?: JSONArray()
-                val parsedAccounts = ArrayList<BackupAccountRecord>(accountsArray.length())
+                val parsedAccounts = ArrayList<BackupAccountRecord>()
 
                 for (j in 0 until accountsArray.length()) {
+                    if (totalAccounts >= MAX_BACKUP_ACCOUNTS) break
                     val acctObj = accountsArray.optJSONObject(j) ?: continue
                     val displayName = acctObj.optString("displayName").trim()
                     if (displayName.isEmpty()) continue

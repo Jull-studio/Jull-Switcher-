@@ -82,4 +82,38 @@ class UrlValidatorTest {
         assertFalse(UrlValidator.isConfirmableExternalScheme("intent"))
         assertFalse(UrlValidator.isConfirmableExternalScheme(null))
     }
+
+    @Test
+    fun isLikelyLoginUrl_detectsSensitiveFragmentTokens() {
+        assertTrue(UrlValidator.isLikelyLoginUrl("https://example.com/callback#access_token=secret"))
+        assertTrue(UrlValidator.isLikelyLoginUrl("https://example.com/app#id_token=abc&state=1"))
+    }
+
+    @Test
+    fun sanitizeLastUrlForPersistence_stripsQueryFragmentAndRejectsLoginUrls() {
+        assertEquals(
+            "https://muse.ai/chats/42",
+            UrlValidator.sanitizeLastUrlForPersistence("https://muse.ai/chats/42?utm=1#top"),
+        )
+        assertNull(UrlValidator.sanitizeLastUrlForPersistence("https://muse.ai/login?next=/home"))
+        assertNull(UrlValidator.sanitizeLastUrlForPersistence("https://example.com/app#access_token=xyz"))
+        assertNull(UrlValidator.sanitizeLastUrlForPersistence("https://example.com/app?code=abc"))
+        assertNull(UrlValidator.sanitizeLastUrlForPersistence("http://example.com/home"))
+        assertNull(UrlValidator.sanitizeLastUrlForPersistence(null))
+    }
+
+    @Test
+    fun isClearlyLoginPageUrl_isConservativeAndAvoidsFalsePositives() {
+        assertTrue(UrlValidator.isClearlyLoginPageUrl("https://muse.ai/login"))
+        assertTrue(UrlValidator.isClearlyLoginPageUrl("https://claude.ai/signin"))
+        assertTrue(UrlValidator.isClearlyLoginPageUrl("https://accounts.google.com/v3/signin/identifier"))
+        assertTrue(UrlValidator.isClearlyLoginPageUrl("https://login.microsoftonline.com/common/oauth2/authorize"))
+
+        assertFalse(UrlValidator.isClearlyLoginPageUrl("https://muse.ai/chat/123"))
+        assertFalse(UrlValidator.isClearlyLoginPageUrl("https://claude.ai/chats"))
+        assertFalse(UrlValidator.isClearlyLoginPageUrl("https://muse.ai/auth-help"))
+        assertFalse(UrlValidator.isClearlyLoginPageUrl("https://example.com/dashboard"))
+        assertFalse(UrlValidator.isClearlyLoginPageUrl(""))
+        assertFalse(UrlValidator.isClearlyLoginPageUrl(null))
+    }
 }

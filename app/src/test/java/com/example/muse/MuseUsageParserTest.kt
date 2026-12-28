@@ -184,4 +184,27 @@ class MuseUsageParserTest {
         assertFalse(MuseUsageParser.isMusePageUrl(""))
         assertFalse(MuseUsageParser.isMusePageUrl(null))
     }
+
+    @Test
+    fun parse_decimalPercentages_parsedAccuratelyWithoutTruncation() {
+        val r1 = MuseUsageParser.parse("Usage: 42.5% used", nowMs = 1_000L, timeZone = utc)
+        assertEquals(42.5, r1.usedPercentValue!!, 0.001)
+        assertEquals(43, r1.usedPercent)
+
+        val r2 = MuseUsageParser.parse("Penggunaan: 42,5% terpakai", nowMs = 1_000L, timeZone = utc)
+        assertEquals(42.5, r2.usedPercentValue!!, 0.001)
+        assertEquals(43, r2.usedPercent)
+
+        val r3 = MuseUsageParser.parse("Usage: 99.9% used", nowMs = 1_000L, timeZone = utc)
+        assertEquals(99.9, r3.usedPercentValue!!, 0.001)
+        assertEquals(100, r3.usedPercent)
+
+        val r4 = MuseUsageParser.parse("150.5% used", nowMs = 1_000L, timeZone = utc)
+        assertNull(r4.usedPercentValue)
+        assertNull(r4.usedPercent)
+
+        val r5 = MuseUsageParser.parse("1234% used", nowMs = 1_000L, timeZone = utc)
+        assertNull(r5.usedPercentValue)
+        assertNull(r5.usedPercent)
+    }
 }

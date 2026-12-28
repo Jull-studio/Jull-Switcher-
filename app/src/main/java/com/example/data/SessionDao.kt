@@ -17,13 +17,13 @@ interface SessionDao {
     @Query("SELECT * FROM web_apps ORDER BY sort_order ASC, id ASC")
     fun observeAppsWithAccounts(): Flow<List<AppWithAccounts>>
 
-    @Query("SELECT * FROM accounts ORDER BY created_at ASC, id ASC")
+    @Query("SELECT * FROM accounts ORDER BY sort_order ASC, created_at ASC, id ASC")
     fun observeAllAccounts(): Flow<List<AccountEntity>>
 
     @Query("SELECT COUNT(*) FROM web_apps")
     suspend fun getAppCount(): Int
 
-    @Query("SELECT * FROM accounts WHERE app_id = :appId")
+    @Query("SELECT * FROM accounts WHERE app_id = :appId ORDER BY sort_order ASC, created_at ASC, id ASC")
     suspend fun getAccountsForApp(appId: Long): List<AccountEntity>
 
     @Query("SELECT * FROM accounts WHERE id = :accountId LIMIT 1")
@@ -67,7 +67,8 @@ interface SessionDao {
             usage_reset_epoch_ms = :resetEpochMs,
             usage_remaining_tokens = :remainingTokens,
             usage_last_checked_at = :checkedAtMs,
-            usage_reminder_scheduled = :reminderScheduled
+            usage_reminder_scheduled = :reminderScheduled,
+            usage_last_check_failed = :checkFailed
         WHERE id = :accountId
         """,
     )
@@ -79,8 +80,25 @@ interface SessionDao {
         remainingTokens: String?,
         checkedAtMs: Long,
         reminderScheduled: Boolean,
+        checkFailed: Boolean = false,
     )
+
+    @Query("UPDATE accounts SET usage_last_check_failed = :failed WHERE id = :accountId")
+    suspend fun markUsageCheckFailed(accountId: Long, failed: Boolean)
 
     @Query("UPDATE accounts SET desktop_mode = :enabled WHERE id = :accountId")
     suspend fun updateDesktopMode(accountId: Long, enabled: Boolean)
+
+    @Query("UPDATE accounts SET sort_order = :sortOrder WHERE id = :accountId")
+    suspend fun updateAccountSortOrder(accountId: Long, sortOrder: Int)
+
+    @Transaction
+    suspend fun updateAccountSortOrders(orderedAccountIds: List<Long>) {
+        orderedAccountIds.forEachIndexed { index, accountId ->
+            updateAccountSortOrder(accountId, index)
+        }
+    }
+
+    @Query("UPDATE accounts SET login_status = :status WHERE id = :accountId")
+    suspend fun updateLoginStatus(accountId: Long, status: String)
 }

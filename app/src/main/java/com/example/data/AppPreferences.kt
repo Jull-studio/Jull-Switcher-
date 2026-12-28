@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -46,6 +47,15 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_THIRD_PARTY_COOKIES] ?: true
     }
 
+    val starterAppsSeeded: Flow<Boolean> = context.sessionPrefsDataStore.data.map { prefs ->
+        prefs[KEY_STARTER_APPS_SEEDED] ?: false
+    }
+
+    val maxActiveSessions: Flow<Int> = context.sessionPrefsDataStore.data.map { prefs ->
+        (prefs[KEY_MAX_ACTIVE_SESSIONS] ?: DEFAULT_MAX_ACTIVE_SESSIONS)
+            .coerceIn(MIN_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_LIMIT)
+    }
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.sessionPrefsDataStore.edit { prefs ->
             prefs[KEY_APP_LOCK_ENABLED] = enabled
@@ -80,12 +90,31 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setStarterAppsSeeded(seeded: Boolean) {
+        context.sessionPrefsDataStore.edit { prefs ->
+            prefs[KEY_STARTER_APPS_SEEDED] = seeded
+        }
+    }
+
+    suspend fun setMaxActiveSessions(limit: Int) {
+        val clamped = limit.coerceIn(MIN_ACTIVE_SESSIONS, MAX_ACTIVE_SESSIONS_LIMIT)
+        context.sessionPrefsDataStore.edit { prefs ->
+            prefs[KEY_MAX_ACTIVE_SESSIONS] = clamped
+        }
+    }
+
     companion object {
+        const val MIN_ACTIVE_SESSIONS = 1
+        const val DEFAULT_MAX_ACTIVE_SESSIONS = 4
+        const val MAX_ACTIVE_SESSIONS_LIMIT = 20
+
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_KEEP_ALIVE_ENABLED = booleanPreferencesKey("keep_alive_enabled")
         private val KEY_FLAG_SECURE_ENABLED = booleanPreferencesKey("flag_secure_enabled")
         private val KEY_FLAG_SECURE_CONFIGURED = booleanPreferencesKey("flag_secure_configured")
         private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
         private val KEY_THIRD_PARTY_COOKIES = booleanPreferencesKey("third_party_cookies_enabled")
+        private val KEY_STARTER_APPS_SEEDED = booleanPreferencesKey("starter_apps_seeded")
+        private val KEY_MAX_ACTIVE_SESSIONS = intPreferencesKey("max_active_sessions")
     }
 }

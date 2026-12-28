@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -90,6 +91,7 @@ fun AppEditDialog(
     existing: WebAppEntity?,
     onDismiss: () -> Unit,
     onSave: (name: String, normalizedUrl: String) -> Unit,
+    isSubmitting: Boolean = false,
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var url by remember(existing) { mutableStateOf(existing?.url.orEmpty()) }
@@ -99,7 +101,7 @@ fun AppEditDialog(
     val fieldColors = neuTextFieldColors()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         containerColor = NeuSurface,
         titleContentColor = NeuTextPrimary,
         textContentColor = NeuTextSecondary,
@@ -156,6 +158,7 @@ fun AppEditDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                enabled = !isSubmitting,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("dialog_cancel_button"),
@@ -165,7 +168,9 @@ fun AppEditDialog(
         },
         confirmButton = {
             Button(
+                enabled = !isSubmitting,
                 onClick = {
+                    if (isSubmitting) return@Button
                     val trimmedName = name.trim()
                     val normalizedUrl = UrlValidator.normalizeAndValidate(url)
                     var valid = true
@@ -190,7 +195,15 @@ fun AppEditDialog(
                     .heightIn(min = 48.dp)
                     .testTag("dialog_save_app_button"),
             ) {
-                Text(stringResource(R.string.action_save))
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        color = NeuOnAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Text(stringResource(R.string.action_save))
+                }
             }
         },
     )
@@ -204,6 +217,7 @@ fun AccountEditDialog(
     defaultColorHex: String,
     onDismiss: () -> Unit,
     onSave: (appId: Long, displayName: String, label: String, colorHex: String) -> Unit,
+    isSubmitting: Boolean = false,
 ) {
     val initialAppId = existing?.appId ?: preselectedAppId ?: apps.firstOrNull()?.id ?: -1L
     var selectedAppId by remember(existing, preselectedAppId) { mutableLongStateOf(initialAppId) }
@@ -216,7 +230,7 @@ fun AccountEditDialog(
     var appError by remember { mutableStateOf<Int?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         containerColor = NeuSurface,
         titleContentColor = NeuTextPrimary,
         textContentColor = NeuTextSecondary,
@@ -439,6 +453,7 @@ fun AccountEditDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                enabled = !isSubmitting,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("dialog_cancel_button"),
@@ -448,7 +463,9 @@ fun AccountEditDialog(
         },
         confirmButton = {
             Button(
+                enabled = !isSubmitting,
                 onClick = {
+                    if (isSubmitting) return@Button
                     val trimmed = displayName.trim()
                     var valid = true
                     if (existing == null && selectedAppId <= 0L) {
@@ -472,7 +489,15 @@ fun AccountEditDialog(
                     .heightIn(min = 48.dp)
                     .testTag("dialog_save_account_button"),
             ) {
-                Text(stringResource(R.string.action_save))
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        color = NeuOnAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Text(stringResource(R.string.action_save))
+                }
             }
         },
     )

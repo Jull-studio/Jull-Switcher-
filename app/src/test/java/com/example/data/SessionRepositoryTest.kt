@@ -81,4 +81,93 @@ class SessionRepositoryTest {
         assertEquals(1, claudeAccounts.size)
         assertEquals("Kuliah", claudeAccounts[0].displayName)
     }
+
+    @Test
+    fun ensureStarterApps_doesNotReseedAfterDeletionWhenAlreadySeeded() = runBlocking {
+        repository.ensureStarterApps(alreadySeeded = false)
+        assertEquals(true, repository.getAppCount() > 0)
+
+        repository.apps.first().forEach { repository.deleteApp(it.id) }
+        assertEquals(0, repository.getAppCount())
+
+        repository.ensureStarterApps(alreadySeeded = true)
+        assertEquals(0, repository.getAppCount())
+    }
+
+    @Test
+    fun markUsageCheckFailed_preservesExistingUsageMetrics() = runBlocking {
+        val museId = repository.addApp("Muse", "https://muse.ai")
+        val account = repository.addAccount(museId, "Utama", "Pribadi", "#8EB0FF")
+        repository.updateAccountUsage(
+            accountId = account.id,
+            usedPercent = 65,
+            resetText = "Thu 9:00 AM",
+            resetEpochMs = 999_000L,
+            remainingTokens = "10,000",
+            checkedAtMs = 500_000L,
+            reminderScheduled = true,
+            checkFailed = false,
+        )
+
+        repository.markUsageCheckFailed(account.id, true)
+        val updated = repository.getAccountsForApp(museId).first()
+        assertEquals(true, updated.usageLastCheckFailed)
+        assertEquals(65, updated.usagePercent)
+        assertEquals("Thu 9:00 AM", updated.usageResetText)
+        assertEquals(999_000L, updated.usageResetEpochMs)
+        assertEquals("10,000", updated.usageRemainingTokens)
+        assertEquals(500_000L, updated.usageLastCheckedAt)
+        assertEquals(true, updated.usageReminderScheduled)
+    }
+
+    @Test
+    fun reorderAccounts_persistsCustomOrder() = runBlocking {
+        val museId = repository.addApp("Muse", "https://muse.ai")
+        val a1 = repository.addAccount(museId, "Satu", "", "#8EB0FF")
+        val a2 = repository.addAccount(museId, "Dua", "", "#5CE1C6")
+        val a3 = repository.addAccount(museId, "Tiga", "", "#FBBF24")
+
+        assertEquals(listOf(a1.id, a2.id, a3.id), repository.getAccountsForApp(museId).map { it.id })
+
+        repository.reorderAccounts(listOf(a3.id, a1.id, a2.id))
+        val reordered = repository.getAccountsForApp(museId)
+        assertEquals(listOf(a3.id, a1.id, a2.id), reordered.map { it.id })
+        assertEquals(listOf(0, 1, 2), reordered.map { it.sortOrder })
+
+        val groupAccounts = repository.appsWithAccounts.first().first { it.app.id == museId }.accounts
+        assertEquals(listOf("Tiga", "Satu", "Dua"), groupAccounts.map { it.displayName })
+    }
+
+    @Test
+    fun updateAccountLoginStatus_defaultsToUnknownAndUpdatesConservatively() = runBlocking {
+        val appId = repository.addApp("Claude", "https://claude.ai")
+        val acct = repository.addAccount(appId, "Utama", "Kerja", "#8EB0FF")
+        assertEquals(AccountLoginStatus.UNKNOWN, acct.loginStatus)
+
+        repository.updateAccountLoginStatus(acct.id, AccountLoginStatus.NEEDS_LOGIN)
+        assertEquals(AccountLoginStatus.NEEDS_LOGIN, repository.getAccountsForApp(appId).first().loginStatus)
+
+        repository.updateAccountLoginStatus(acct.id, AccountLoginStatus.UNKNOWN)
+        assertEquals(AccountLoginStatus.UNKNOWN, repository.getAccountsForApp(appId).first().loginStatus)
+    }
+
+    @Test
+    fun promptTemplateRepository_supportsAddEditAndDelete() = runBlocking {
+        val tplRepo = PromptTemplateRepository(database.promptTemplateDao())
+        assertEquals(emptyList<PromptTemplateEntity>(), tplRepo.templates.first())
+
+        tplRepo.addTemplate("  Ringkas  ", "  Ringkas dalam 3 poin  ")
+        val afterAdd = tplRepo.templates.first()
+        assertEquals(1, afterAdd.size)
+        assertEquals("Ringkas", afterAdd[0].title)
+        assertEquals("Ringkas dalam 3 poin", afterAdd[0].content)
+
+        tplRepo.updateTemplate(afterAdd[0], "Terjemah", "Terjemahkan ke bahasa Indonesia")
+        val afterEdit = tplRepo.templates.first()
+        assertEquals("Terjemah", afterEdit[0].title)
+        assertEquals("Terjemahkan ke bahasa Indonesia", afterEdit[0].content)
+
+        tplRepo.deleteTemplate(afterEdit[0].id)
+        assertEquals(0, tplRepo.templates.first().size)
+    }
 }
