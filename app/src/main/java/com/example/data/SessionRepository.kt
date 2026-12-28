@@ -57,19 +57,31 @@ class SessionRepository(private val dao: SessionDao) {
         }
     }
 
-    suspend fun addApp(name: String, normalizedUrl: String): Long {
+    suspend fun addApp(name: String, normalizedUrl: String, loginDomains: String = ""): Long {
         val order = dao.getAppCount()
         return dao.insertApp(
             WebAppEntity(
                 name = name.trim(),
                 url = normalizedUrl,
                 sortOrder = order,
+                loginDomains = loginDomains.trim(),
             ),
         )
     }
 
-    suspend fun updateApp(app: WebAppEntity, newName: String, normalizedUrl: String) {
-        dao.updateApp(app.copy(name = newName.trim(), url = normalizedUrl))
+    suspend fun updateApp(
+        app: WebAppEntity,
+        newName: String,
+        normalizedUrl: String,
+        loginDomains: String = app.loginDomains,
+    ) {
+        dao.updateApp(
+            app.copy(
+                name = newName.trim(),
+                url = normalizedUrl,
+                loginDomains = loginDomains.trim(),
+            ),
+        )
     }
 
     suspend fun getAccountsForApp(appId: Long): List<AccountEntity> {
@@ -104,11 +116,25 @@ class SessionRepository(private val dao: SessionDao) {
         return entity.copy(id = id)
     }
 
-    suspend fun ensureAppForImport(name: String, normalizedUrl: String): Long {
+    suspend fun ensureAppForImport(
+        name: String,
+        normalizedUrl: String,
+        loginDomains: String = "",
+    ): Long = ensureAppForImportWithFlag(name, normalizedUrl, loginDomains).first
+
+    suspend fun ensureAppForImportWithFlag(
+        name: String,
+        normalizedUrl: String,
+        loginDomains: String = "",
+    ): Pair<Long, Boolean> {
         val existing = dao.observeApps().first().firstOrNull {
             it.url.trimEnd('/').equals(normalizedUrl.trimEnd('/'), ignoreCase = true)
         }
-        return existing?.id ?: addApp(name, normalizedUrl)
+        if (existing != null) {
+            return existing.id to false
+        }
+        val createdId = addApp(name, normalizedUrl, loginDomains)
+        return createdId to true
     }
 
     suspend fun reorderAccounts(orderedAccountIds: List<Long>) {

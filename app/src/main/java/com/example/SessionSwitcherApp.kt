@@ -21,6 +21,8 @@ class SessionSwitcherApp : Application() {
     lateinit var webViewSessionManager: WebViewSessionManager
         private set
 
+    var onTrimMemoryRequested: ((Int) -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         SharedFileCache.cleanupOldFiles(this)
@@ -29,5 +31,10 @@ class SessionSwitcherApp : Application() {
         promptTemplateRepository = PromptTemplateRepository(database.promptTemplateDao())
         preferences = AppPreferences(this)
         webViewSessionManager = WebViewSessionManager(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        onTrimMemoryRequested?.invoke(level)
     }
 }

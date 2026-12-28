@@ -17,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec
 data class EncryptedCookieBucket(
     val originUrl: String,
     val cookies: List<String>,
+    val preserveAttributes: Boolean = false,
 )
 
 data class EncryptedAccountSession(
@@ -30,15 +31,22 @@ data class EncryptedAccountSession(
 data class EncryptedAppSessionGroup(
     val name: String,
     val url: String,
+    val loginDomains: List<String> = emptyList(),
     val accounts: List<EncryptedAccountSession>,
 )
 
 data class EncryptedSessionPayload(
     val exportedAtMs: Long,
     val apps: List<EncryptedAppSessionGroup>,
+    val cookieInfoSupported: Boolean = true,
 ) {
     val totalAccounts: Int
         get() = apps.sumOf { it.accounts.size }
+
+    val hasFullCookieAttributes: Boolean
+        get() = cookieInfoSupported && apps.flatMap { it.accounts }
+            .flatMap { it.cookieBuckets }
+            .all { it.preserveAttributes }
 }
 
 sealed interface EncryptedBackupDecryptResult {
@@ -55,7 +63,10 @@ sealed interface EncryptedBackupDecryptResult {
  * Security invariants:
  * - Passphrase must be at least [MIN_PASSPHRASE_LENGTH] characters and is NEVER stored or logged.
  * - Derived key bytes and PBEKeySpec password arrays are zeroed immediately after use.
- * - Decryption validates every app URL and cookie domain strictly via [SessionCookieDomainPolicy].
+ * - Decryption validates every app URL, registered login domain, and cookie domain strictly via
+ *   [SessionCookieDomainPolicy].
+ * - Full Set-Cookie attributes are preserved verbatim when [EncryptedCookieBucket.preserveAttributes]
+ *   is true (from CookieManagerCompat.getCookieInfo). Attributes are NEVER fabricated.
  */
 object EncryptedSessionBackupManager {
     private const val FORMAT_ID = "jull_encrypted_session_backup"
@@ -215,21 +226,29 @@ object EncryptedSessionBackupManager {
         val appsArray = JSONArray()
         for (app in payload.apps) {
             val normalizedAppUrl = UrlValidator.normalizeAndValidate(app.url) ?: continue
+            val loginDomains = app.loginDomains
+                .mapNotNull { SessionCookieDomainPolicy.normalizeSingleLoginDomain(it) }
+                .distinct()
             val accountsArray = JSONArray()
             for (acct in app.accounts) {
                 val bucketsArray = JSONArray()
                 for (bucket in acct.cookieBuckets) {
-                    if (!SessionCookieDomainPolicy.isAllowedCookieUrl(bucket.originUrl, normalizedAppUrl)) {
+                    if (!SessionCookieDomainPolicy.isAllowedCookieUrl(bucket.originUrl, normalizedAppUrl, loginDomains)) {
                         continue
                     }
-                    val safeCookies = bucket.cookies
-                        .flatMap { SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(it) }
+                    val safeCookies = validateBucketCookies(
+                        cookies = bucket.cookies,
+                        preserveAttributes = bucket.preserveAttributes,
+                        appUrl = normalizedAppUrl,
+                        loginDomains = loginDomains,
+                    )
                     if (safeCookies.isEmpty()) continue
                     val cookiesJson = JSONArray()
                     safeCookies.forEach(cookiesJson::put)
                     bucketsArray.put(
                         JSONObject().apply {
                             put("origin", bucket.originUrl)
+                            put("preserveAttributes", bucket.preserveAttributes)
                             put("cookies", cookiesJson)
                         },
                     )
@@ -244,10 +263,13 @@ object EncryptedSessionBackupManager {
                     },
                 )
             }
+            val domainsArray = JSONArray()
+            loginDomains.forEach(domainsArray::put)
             appsArray.put(
                 JSONObject().apply {
                     put("name", app.name.trim())
                     put("url", normalizedAppUrl)
+                    put("loginDomains", domainsArray)
                     put("accounts", accountsArray)
                 },
             )
@@ -255,6 +277,7 @@ object EncryptedSessionBackupManager {
 
         return JSONObject().apply {
             put("exportedAt", payload.exportedAtMs)
+            put("cookieInfoSupported", payload.cookieInfoSupported)
             put("apps", appsArray)
         }.toString()
     }
@@ -263,6 +286,8 @@ object EncryptedSessionBackupManager {
         return runCatching {
             val root = JSONObject(rawJson)
             val exportedAt = root.optLong("exportedAt", 0L)
+            // Legacy backups created before GET_COOKIE_INFO support omit this flag -> false.
+            val cookieInfoSupported = root.optBoolean("cookieInfoSupported", false)
             val appsArray = root.optJSONArray("apps") ?: return null
             val appCount = appsArray.length().coerceAtMost(MAX_APPS)
             val parsedApps = ArrayList<EncryptedAppSessionGroup>(appCount)
@@ -273,6 +298,18 @@ object EncryptedSessionBackupManager {
                 val name = appObj.optString("name").trim()
                 val normalizedUrl = UrlValidator.normalizeAndValidate(appObj.optString("url"))
                 if (name.isEmpty() || normalizedUrl == null) continue
+
+                val domainsArray = appObj.optJSONArray("loginDomains")
+                val loginDomains = if (domainsArray != null) {
+                    buildList {
+                        for (d in 0 until domainsArray.length()) {
+                            SessionCookieDomainPolicy.normalizeSingleLoginDomain(domainsArray.optString(d))
+                                ?.let(::add)
+                        }
+                    }.distinct()
+                } else {
+                    emptyList()
+                }
 
                 val accountsArray = appObj.optJSONArray("accounts") ?: JSONArray()
                 val parsedAccounts = ArrayList<EncryptedAccountSession>()
@@ -293,21 +330,27 @@ object EncryptedSessionBackupManager {
                     for (k in 0 until bucketCount) {
                         val bucketObj = bucketsArray.optJSONObject(k) ?: continue
                         val origin = bucketObj.optString("origin").trim()
-                        // Strictly enforce allowed HTTPS domain for each cookie bucket.
-                        if (!SessionCookieDomainPolicy.isAllowedCookieUrl(origin, normalizedUrl)) {
+                        if (!SessionCookieDomainPolicy.isAllowedCookieUrl(origin, normalizedUrl, loginDomains)) {
                             continue
                         }
+                        val preserveAttributes = bucketObj.optBoolean("preserveAttributes", false)
                         val cookiesArray = bucketObj.optJSONArray("cookies") ?: continue
-                        val validatedCookies = ArrayList<String>()
+                        val rawCookies = ArrayList<String>(cookiesArray.length())
                         for (m in 0 until cookiesArray.length()) {
-                            val entry = cookiesArray.optString(m)
-                            validatedCookies.addAll(SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(entry))
+                            rawCookies.add(cookiesArray.optString(m))
                         }
+                        val validatedCookies = validateBucketCookies(
+                            cookies = rawCookies,
+                            preserveAttributes = preserveAttributes,
+                            appUrl = normalizedUrl,
+                            loginDomains = loginDomains,
+                        )
                         if (validatedCookies.isNotEmpty()) {
                             parsedBuckets.add(
                                 EncryptedCookieBucket(
                                     originUrl = SessionCookieDomainPolicy.toHttpsOrigin(origin) ?: origin,
                                     cookies = validatedCookies,
+                                    preserveAttributes = preserveAttributes,
                                 ),
                             )
                         }
@@ -329,13 +372,35 @@ object EncryptedSessionBackupManager {
                     EncryptedAppSessionGroup(
                         name = name,
                         url = normalizedUrl,
+                        loginDomains = loginDomains,
                         accounts = parsedAccounts,
                     ),
                 )
             }
 
-            EncryptedSessionPayload(exportedAtMs = exportedAt, apps = parsedApps)
+            EncryptedSessionPayload(
+                exportedAtMs = exportedAt,
+                apps = parsedApps,
+                cookieInfoSupported = cookieInfoSupported,
+            )
         }.getOrNull()
+    }
+
+    internal fun validateBucketCookies(
+        cookies: List<String>,
+        preserveAttributes: Boolean,
+        appUrl: String,
+        loginDomains: Collection<String>,
+    ): List<String> {
+        return if (preserveAttributes) {
+            cookies.mapNotNull { entry ->
+                SessionCookieDomainPolicy.sanitizeSetCookieEntry(entry, appUrl, loginDomains)
+            }
+        } else {
+            cookies.flatMap { entry ->
+                SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(entry)
+            }
+        }
     }
 
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): ByteArray {

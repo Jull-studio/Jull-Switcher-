@@ -28,12 +28,15 @@ import kotlinx.coroutines.withContext
 import com.example.muse.MuseResetReminderWorker
 import com.example.muse.MuseUsageParser
 import com.example.security.AppLockHelper
+import com.example.security.CreatedImportAccount
 import com.example.security.DeviceAuthStatus
 import com.example.security.EncryptedAccountSession
 import com.example.security.EncryptedAppSessionGroup
 import com.example.security.EncryptedBackupDecryptResult
 import com.example.security.EncryptedSessionBackupManager
+import com.example.security.EncryptedSessionImporter
 import com.example.security.EncryptedSessionPayload
+import com.example.security.SessionCookieDomainPolicy
 import com.example.service.SessionKeepAliveService
 import com.example.shortcut.AccountShortcutManager
 import com.example.ui.theme.AccountColorPalette
@@ -42,6 +45,7 @@ import com.example.webview.ProfileCleanupResult
 import com.example.webview.SessionPoolSnapshot
 import com.example.webview.WebViewErrorKind
 import java.util.Arrays
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -326,6 +330,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     )
 
     init {
+        app.onTrimMemoryRequested = { level -> onTrimMemory(level) }
         webViewManager.onUrlChanged = { accountId, url ->
             val sanitized = UrlValidator.sanitizeLastUrlForPersistence(url)
             val loginStatus = if (UrlValidator.isClearlyLoginPageUrl(url)) {
@@ -786,16 +791,24 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         _dialogState.value = AppDialogState.None
     }
 
-    fun saveApp(existing: WebAppEntity?, name: String, normalizedUrl: String) {
+    fun saveApp(
+        existing: WebAppEntity?,
+        name: String,
+        normalizedUrl: String,
+        loginDomainsRaw: String = existing?.loginDomains.orEmpty(),
+    ) {
         if (!isSavingApp.compareAndSet(false, true)) return
         _isSavingDialog.value = true
+        val cleanedLoginDomains = SessionCookieDomainPolicy.formatRegisteredLoginDomains(
+            SessionCookieDomainPolicy.parseRegisteredLoginDomains(loginDomainsRaw),
+        )
         viewModelScope.launch {
             try {
                 if (existing == null) {
-                    repository.addApp(name, normalizedUrl)
+                    repository.addApp(name, normalizedUrl, cleanedLoginDomains)
                     emitMessage(app.getString(R.string.msg_app_added, name.trim()))
                 } else {
-                    repository.updateApp(existing, name, normalizedUrl)
+                    repository.updateApp(existing, name, normalizedUrl, cleanedLoginDomains)
                     emitMessage(app.getString(R.string.msg_app_updated, name.trim()))
                 }
                 _dialogState.value = AppDialogState.None
@@ -1355,8 +1368,48 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         consumePendingShortcutIfUnlocked()
     }
 
+    fun isCurrentlyLocked(): Boolean = _securityState.value.isLocked
+
+    /**
+     * Re-checks lock state after returning from a system file picker. If locked, wipes the
+     * passphrase from memory, closes any backup dialog, and asks the user to retry after unlock.
+     */
+    fun rejectIfLockedForEncryptedBackup(passphrase: CharArray?): Boolean {
+        if (_securityState.value.isLocked) {
+            if (passphrase != null) Arrays.fill(passphrase, '\u0000')
+            _dialogState.value = AppDialogState.None
+            emitMessage(app.getString(R.string.msg_encrypted_backup_cancelled_locked))
+            return true
+        }
+        return false
+    }
+
+    fun onTrimMemory(level: Int) {
+        val protectedIds = buildSet {
+            uiState.value.activeSession?.account?.id?.let(::add)
+            if (_isDualMode.value) {
+                uiState.value.secondarySession?.account?.id?.let(::add)
+            }
+        }
+        val evictedIds = webViewManager.handleTrimMemory(level, protectedIds)
+        if (evictedIds.isNotEmpty()) {
+            _hibernatedIds.value = _hibernatedIds.value + evictedIds
+            if (_keepAliveEnabled.value && SessionKeepAliveService.isRunning.value) {
+                SessionKeepAliveService.startOrUpdate(
+                    app,
+                    webViewManager.snapshot.value.activeAccountIds.size,
+                    _maxActiveSessions.value,
+                )
+            }
+            if (!_securityState.value.isLocked) {
+                emitMessage(app.getString(R.string.msg_trim_memory_hibernated, evictedIds.size))
+            }
+        }
+    }
+
     // --- Tahap 1: Backup Sesi Terenkripsi ---
     fun openEncryptedBackupPassphraseDialog(isExport: Boolean) {
+        if (rejectIfLockedForEncryptedBackup(null)) return
         if (!webViewManager.snapshot.value.isMultiProfileSupported) {
             emitMessage(app.getString(R.string.msg_encrypted_backup_unsupported))
             return
@@ -1365,6 +1418,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun exportEncryptedSessionBackup(uri: Uri, passphrase: CharArray) {
+        if (rejectIfLockedForEncryptedBackup(passphrase)) return
         if (_isProcessingEncryptedBackup.value) {
             Arrays.fill(passphrase, '\u0000')
             return
@@ -1373,41 +1427,53 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         val groupsSnapshot = uiState.value.appsWithAccounts
         viewModelScope.launch {
             try {
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 if (!webViewManager.snapshot.value.isMultiProfileSupported) {
                     emitMessage(app.getString(R.string.msg_encrypted_backup_unsupported))
                     return@launch
                 }
                 // CookieManager must be read on the main thread on Android.
                 var totalBuckets = 0
+                var allUsedCookieInfo = true
                 val encryptedApps = groupsSnapshot.map { group ->
+                    val registeredDomains = SessionCookieDomainPolicy
+                        .parseRegisteredLoginDomains(group.app.loginDomains)
                     val acctSessions = group.accounts.map { acct ->
-                        val buckets = webViewManager.exportProfileCookieBuckets(
+                        val exportResult = webViewManager.exportProfileCookieBuckets(
                             profileName = acct.profileName,
                             appUrl = group.app.url,
                             lastUrl = acct.lastUrl,
+                            registeredLoginDomains = registeredDomains,
                         )
-                        totalBuckets += buckets.size
+                        if (!exportResult.usedCookieInfo) {
+                            allUsedCookieInfo = false
+                        }
+                        totalBuckets += exportResult.buckets.size
                         EncryptedAccountSession(
                             displayName = acct.displayName,
                             label = acct.label,
                             colorHex = acct.colorHex,
                             desktopMode = acct.desktopMode,
-                            cookieBuckets = buckets,
+                            cookieBuckets = exportResult.buckets,
                         )
                     }
                     EncryptedAppSessionGroup(
                         name = group.app.name,
                         url = group.app.url,
+                        loginDomains = registeredDomains,
                         accounts = acctSessions,
                     )
                 }
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 val payload = EncryptedSessionPayload(
                     exportedAtMs = System.currentTimeMillis(),
                     apps = encryptedApps,
+                    cookieInfoSupported = allUsedCookieInfo,
                 )
                 val encryptedEnvelope = withContext(Dispatchers.IO) {
                     EncryptedSessionBackupManager.encrypt(payload, passphrase)
                 }
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 val saved = withContext(Dispatchers.IO) {
                     runCatching {
                         app.contentResolver.openOutputStream(uri)?.use { stream ->
@@ -1418,13 +1484,12 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     }.getOrDefault(false)
                 }
                 if (saved) {
-                    emitMessage(
-                        app.getString(
-                            R.string.msg_encrypted_backup_exported,
-                            payload.totalAccounts,
-                            totalBuckets,
-                        ),
-                    )
+                    val msgRes = if (allUsedCookieInfo) {
+                        R.string.msg_encrypted_backup_exported
+                    } else {
+                        R.string.msg_encrypted_backup_exported_no_attrs
+                    }
+                    emitMessage(app.getString(msgRes, payload.totalAccounts, totalBuckets))
                 } else {
                     emitMessage(app.getString(R.string.msg_encrypted_backup_export_failed))
                 }
@@ -1439,6 +1504,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importEncryptedSessionBackup(uri: Uri, passphrase: CharArray) {
+        if (rejectIfLockedForEncryptedBackup(passphrase)) return
         if (_isProcessingEncryptedBackup.value) {
             Arrays.fill(passphrase, '\u0000')
             return
@@ -1446,6 +1512,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
         _isProcessingEncryptedBackup.value = true
         viewModelScope.launch {
             try {
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 if (!webViewManager.snapshot.value.isMultiProfileSupported) {
                     emitMessage(app.getString(R.string.msg_encrypted_backup_unsupported))
                     return@launch
@@ -1459,6 +1526,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                         BackupReadOutcome.Content(raw)
                     }.getOrDefault(BackupReadOutcome.Error)
                 }
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 val rawEnvelope = when (readOutcome) {
                     BackupReadOutcome.TooLarge -> {
                         emitMessage(app.getString(R.string.msg_encrypted_backup_too_large))
@@ -1474,6 +1542,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 val decryptResult = withContext(Dispatchers.IO) {
                     EncryptedSessionBackupManager.decrypt(rawEnvelope, passphrase)
                 }
+                if (rejectIfLockedForEncryptedBackup(passphrase)) return@launch
                 val payload = when (decryptResult) {
                     EncryptedBackupDecryptResult.InvalidPassphraseLength -> {
                         emitMessage(app.getString(R.string.encrypted_backup_error_short))
@@ -1490,35 +1559,90 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                     is EncryptedBackupDecryptResult.Success -> decryptResult.payload
                 }
 
-                var importedAccounts = 0
-                var importedCookies = 0
-                for (appGroup in payload.apps) {
-                    val appId = repository.ensureAppForImport(appGroup.name, appGroup.url)
-                    for (acct in appGroup.accounts) {
-                        // Always create a NEW isolated profile so existing sessions are never overwritten.
-                        val created = repository.addAccount(
-                            appId = appId,
-                            displayName = acct.displayName,
-                            label = acct.label,
-                            colorHex = acct.colorHex,
-                            desktopMode = acct.desktopMode,
-                            loginStatus = AccountLoginStatus.UNKNOWN,
+                val report = try {
+                    EncryptedSessionImporter.importPayload(
+                        payload = payload,
+                        isLocked = { _securityState.value.isLocked },
+                        ensureApp = { name, normalizedUrl, loginDomains ->
+                            repository.ensureAppForImportWithFlag(
+                                name = name,
+                                normalizedUrl = normalizedUrl,
+                                loginDomains = SessionCookieDomainPolicy.formatRegisteredLoginDomains(loginDomains),
+                            )
+                        },
+                        createAccount = { appId, acct ->
+                            val created = repository.addAccount(
+                                appId = appId,
+                                displayName = acct.displayName,
+                                label = acct.label,
+                                colorHex = acct.colorHex,
+                                desktopMode = acct.desktopMode,
+                                loginStatus = AccountLoginStatus.UNKNOWN,
+                            )
+                            CreatedImportAccount(id = created.id, profileName = created.profileName)
+                        },
+                        importCookiesToProfile = { profileName, appUrl, loginDomains, buckets ->
+                            webViewManager.importProfileCookieBuckets(
+                                profileName = profileName,
+                                appUrl = appUrl,
+                                buckets = buckets,
+                                registeredLoginDomains = loginDomains,
+                            )
+                        },
+                        deleteProfile = { accountId, profileName ->
+                            webViewManager.clearAndDeleteProfile(accountId, profileName)
+                        },
+                        deleteAccount = { accountId ->
+                            repository.deleteAccount(accountId)
+                        },
+                        deleteApp = { appId ->
+                            repository.deleteApp(appId)
+                        },
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    emitMessage(app.getString(R.string.msg_encrypted_backup_import_rolled_back))
+                    return@launch
+                }
+
+                if (report.cancelledByLock) {
+                    emitMessage(app.getString(R.string.msg_encrypted_backup_cancelled_locked))
+                    return@launch
+                }
+
+                val skippedSummary = formatSkippedAccountNames(report.skippedAccountNames)
+                val baseMsg = when {
+                    report.importedAccounts == 0 && report.skippedAccountNames.isNotEmpty() -> {
+                        app.getString(R.string.msg_encrypted_backup_import_all_skipped, skippedSummary)
+                    }
+                    report.importedAccounts == 0 -> {
+                        app.getString(R.string.msg_encrypted_backup_import_empty)
+                    }
+                    report.skippedAccountNames.isNotEmpty() -> {
+                        app.getString(
+                            R.string.msg_encrypted_backup_imported_skipped,
+                            report.importedAccounts,
+                            report.importedCookies,
+                            skippedSummary,
                         )
-                        importedCookies += webViewManager.importProfileCookieBuckets(
-                            profileName = created.profileName,
-                            appUrl = appGroup.url,
-                            buckets = acct.cookieBuckets,
+                    }
+                    else -> {
+                        app.getString(
+                            R.string.msg_encrypted_backup_imported,
+                            report.importedAccounts,
+                            report.importedCookies,
                         )
-                        importedAccounts++
                     }
                 }
-                emitMessage(
-                    app.getString(
-                        R.string.msg_encrypted_backup_imported,
-                        importedAccounts,
-                        importedCookies,
-                    ),
-                )
+                val finalMsg = if (report.importedAccounts > 0 && !report.usedFullCookieAttributes) {
+                    "$baseMsg ${app.getString(R.string.msg_encrypted_backup_imported_no_attrs_note)}"
+                } else {
+                    baseMsg
+                }
+                emitMessage(finalMsg)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 emitMessage(app.getString(R.string.msg_encrypted_backup_invalid))
             } finally {
@@ -1527,6 +1651,12 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
                 _dialogState.value = AppDialogState.None
             }
         }
+    }
+
+    private fun formatSkippedAccountNames(names: List<String>): String {
+        if (names.isEmpty()) return ""
+        val shown = names.take(5).joinToString(", ")
+        return if (names.size > 5) "$shown (+${names.size - 5})" else shown
     }
 
     // --- Tahap 2: Urutan Akun ---
@@ -1635,6 +1765,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        app.onTrimMemoryRequested = null
         webViewManager.onUrlChanged = null
         webViewManager.onDownloadEvent = null
         webViewManager.isAccountActive = null

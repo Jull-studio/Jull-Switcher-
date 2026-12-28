@@ -172,6 +172,9 @@ class MainActivity : FragmentActivity() {
     ) { uri ->
         lockSuppressor.clear()
         val pass = takePendingEncryptedPassphrase()
+        if (viewModel.rejectIfLockedForEncryptedBackup(pass)) {
+            return@registerForActivityResult
+        }
         if (uri == null || pass == null) {
             if (pass != null) Arrays.fill(pass, '\u0000')
             viewModel.dismissDialog()
@@ -185,6 +188,9 @@ class MainActivity : FragmentActivity() {
     ) { uri ->
         lockSuppressor.clear()
         val pass = takePendingEncryptedPassphrase()
+        if (viewModel.rejectIfLockedForEncryptedBackup(pass)) {
+            return@registerForActivityResult
+        }
         if (uri == null || pass == null) {
             if (pass != null) Arrays.fill(pass, '\u0000')
             viewModel.dismissDialog()
@@ -961,8 +967,8 @@ private fun SessionSwitcherRoot(
                 existing = dialog.existing,
                 isSubmitting = uiState.runtimeState.isSavingDialog,
                 onDismiss = viewModel::dismissDialog,
-                onSave = { name, normalizedUrl ->
-                    viewModel.saveApp(dialog.existing, name, normalizedUrl)
+                onSave = { name, normalizedUrl, loginDomains ->
+                    viewModel.saveApp(dialog.existing, name, normalizedUrl, loginDomains)
                 },
             )
 

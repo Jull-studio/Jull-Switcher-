@@ -2,6 +2,7 @@ package com.example.webview
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ComponentCallbacks2
 import android.content.ContentValues
 import android.content.Context
 import android.content.MutableContextWrapper
@@ -30,6 +31,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.CookieManagerCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
@@ -117,6 +119,11 @@ data class SessionPoolSnapshot(
 data class WebViewAcquireResult(
     val webView: WebView?,
     val evictedAccountId: Long? = null,
+)
+
+data class CookieExportResult(
+    val buckets: List<EncryptedCookieBucket>,
+    val usedCookieInfo: Boolean,
 )
 
 /**
@@ -521,10 +528,40 @@ class WebViewSessionManager(private val appContext: Context) {
     fun setMaxActiveWebViews(limit: Int, protectedAccountIds: Set<Long>): List<Long> {
         val clamped = limit.coerceIn(MIN_ACTIVE_WEBVIEWS, MAX_ALLOWED_WEBVIEWS)
         maxActiveWebViews = clamped
+        return evictLruDownTo(
+            targetSize = clamped,
+            protectedAccountIds = protectedAccountIds,
+            allowEvictProtected = true,
+        )
+    }
+
+    /**
+     * Hibernates least-recently-used non-displayed sessions in response to system memory pressure.
+     * Displayed/protected accounts are never evicted. Login cookies remain intact in ProfileStore.
+     */
+    fun handleTrimMemory(level: Int, protectedAccountIds: Set<Long>): List<Long> {
+        val targetSize = trimMemoryTargetPoolSize(
+            level = level,
+            currentPoolSize = pool.size,
+            protectedCount = pool.keys.count { protectedAccountIds.contains(it) },
+        ) ?: return emptyList()
+        return evictLruDownTo(
+            targetSize = targetSize,
+            protectedAccountIds = protectedAccountIds,
+            allowEvictProtected = false,
+        )
+    }
+
+    private fun evictLruDownTo(
+        targetSize: Int,
+        protectedAccountIds: Set<Long>,
+        allowEvictProtected: Boolean,
+    ): List<Long> {
         val evicted = mutableListOf<Long>()
-        while (pool.size > clamped) {
+        while (pool.size > targetSize) {
+            val fallback = if (allowEvictProtected) pool.entries.firstOrNull() else null
             val candidate = pool.entries.firstOrNull { !protectedAccountIds.contains(it.key) }
-                ?: pool.entries.firstOrNull()
+                ?: fallback
                 ?: break
             val evictedId = candidate.key
             if (activePopup?.accountId == evictedId) closePopup()
@@ -543,40 +580,84 @@ class WebViewSessionManager(private val appContext: Context) {
     }
 
     /**
-     * Exports cookies from ONE isolated profile strictly for HTTPS origins matching the app domain
-     * and recognized login/SSO domains. Never logs cookie values.
+     * Exports cookies from ONE isolated profile strictly for HTTPS origins matching the app domain,
+     * its explicit first-party auth domain (if any), and login domains explicitly registered for
+     * that app. Uses CookieManagerCompat.getCookieInfo when WebViewFeature.GET_COOKIE_INFO is
+     * supported so real attributes (Secure, HttpOnly, SameSite, Domain, Path, Expires) are kept;
+     * falls back to getCookie() without fabricating any attributes. Never logs cookie values.
      */
     fun exportProfileCookieBuckets(
         profileName: String,
         appUrl: String,
         lastUrl: String?,
-    ): List<EncryptedCookieBucket> {
-        if (!checkMultiProfileSupported()) return emptyList()
+        registeredLoginDomains: Collection<String> = emptyList(),
+    ): CookieExportResult {
+        if (!checkMultiProfileSupported()) {
+            return CookieExportResult(buckets = emptyList(), usedCookieInfo = false)
+        }
         val cookieManager = runCatching {
             ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: return CookieExportResult(buckets = emptyList(), usedCookieInfo = false)
 
-        val origins = SessionCookieDomainPolicy.candidateOriginsForApp(appUrl, lastUrl)
+        val cookieInfoSupported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
+        }.getOrDefault(false)
+
+        val origins = SessionCookieDomainPolicy.candidateOriginsForApp(
+            appUrl = appUrl,
+            lastUrl = lastUrl,
+            registeredLoginDomains = registeredLoginDomains,
+        )
         val result = ArrayList<EncryptedCookieBucket>()
         for (origin in origins) {
-            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(origin, appUrl)) continue
-            val rawHeader = runCatching { cookieManager.getCookie(origin) }.getOrNull()
-            val entries = SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(rawHeader)
-            if (entries.isNotEmpty()) {
-                result.add(EncryptedCookieBucket(originUrl = origin, cookies = entries))
+            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(origin, appUrl, registeredLoginDomains)) continue
+            if (cookieInfoSupported) {
+                val rawList = runCatching {
+                    CookieManagerCompat.getCookieInfo(cookieManager, origin)
+                }.getOrNull()
+                val entries = rawList.orEmpty().mapNotNull { rawCookie ->
+                    SessionCookieDomainPolicy.sanitizeSetCookieEntry(
+                        rawSetCookie = rawCookie,
+                        appUrl = appUrl,
+                        registeredLoginDomains = registeredLoginDomains,
+                    )
+                }
+                if (entries.isNotEmpty()) {
+                    result.add(
+                        EncryptedCookieBucket(
+                            originUrl = origin,
+                            cookies = entries,
+                            preserveAttributes = true,
+                        ),
+                    )
+                }
+            } else {
+                val rawHeader = runCatching { cookieManager.getCookie(origin) }.getOrNull()
+                val entries = SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(rawHeader)
+                if (entries.isNotEmpty()) {
+                    result.add(
+                        EncryptedCookieBucket(
+                            originUrl = origin,
+                            cookies = entries,
+                            preserveAttributes = false,
+                        ),
+                    )
+                }
             }
         }
-        return result
+        return CookieExportResult(buckets = result, usedCookieInfo = cookieInfoSupported)
     }
 
     /**
      * Injects validated cookies strictly into a target isolated profile for allowed HTTPS origins.
+     * Preserves real Set-Cookie attributes when [EncryptedCookieBucket.preserveAttributes] is true.
      * Never logs cookie values.
      */
     suspend fun importProfileCookieBuckets(
         profileName: String,
         appUrl: String,
         buckets: List<EncryptedCookieBucket>,
+        registeredLoginDomains: Collection<String> = emptyList(),
     ): Int {
         if (!checkMultiProfileSupported() || buckets.isEmpty()) return 0
         val cookieManager = runCatching {
@@ -586,8 +667,15 @@ class WebViewSessionManager(private val appContext: Context) {
         cookieManager.setAcceptCookie(true)
         var importedCount = 0
         for (bucket in buckets) {
-            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(bucket.originUrl, appUrl)) continue
-            val safeEntries = bucket.cookies.flatMap { SessionCookieDomainPolicy.sanitizeCookieHeaderToEntries(it) }
+            if (!SessionCookieDomainPolicy.isAllowedCookieUrl(bucket.originUrl, appUrl, registeredLoginDomains)) {
+                continue
+            }
+            val safeEntries = com.example.security.EncryptedSessionBackupManager.validateBucketCookies(
+                cookies = bucket.cookies,
+                preserveAttributes = bucket.preserveAttributes,
+                appUrl = appUrl,
+                loginDomains = registeredLoginDomains,
+            )
             for (cookie in safeEntries) {
                 val ok = suspendCancellableCoroutine<Boolean> { continuation ->
                     runCatching {
@@ -1694,6 +1782,37 @@ class WebViewSessionManager(private val appContext: Context) {
         const val MIN_ACTIVE_WEBVIEWS = 1
         const val MAX_ACTIVE_WEBVIEWS = 4
         const val MAX_ALLOWED_WEBVIEWS = 20
+
+        /**
+         * Computes how many live WebView sessions may remain in memory for a given
+         * [ComponentCallbacks2] trim level. Returns null when no eviction should run.
+         * Never reduces below [protectedCount] so displayed accounts stay active.
+         */
+        @Suppress("DEPRECATION")
+        fun trimMemoryTargetPoolSize(
+            level: Int,
+            currentPoolSize: Int,
+            protectedCount: Int,
+        ): Int? {
+            if (currentPoolSize <= protectedCount) return null
+            val desired = when (level) {
+                ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+                ComponentCallbacks2.TRIM_MEMORY_MODERATE,
+                -> protectedCount
+
+                ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+                -> maxOf(protectedCount, currentPoolSize / 2)
+
+                ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
+                -> maxOf(protectedCount, currentPoolSize - 1)
+
+                else -> return null
+            }
+            return if (desired < currentPoolSize) desired else null
+        }
+
         private const val TAG = "WebViewSessionManager"
         private const val BLOB_BRIDGE_NAME = "SessionSwitcherBlob"
         private const val MAX_BLOB_BYTES = 25 * 1024 * 1024 // 25 MB

@@ -75,6 +75,20 @@ class SessionDatabaseMigrationTest {
             SessionDatabase.MIGRATION_3_4.migrate(db)
             SessionDatabase.MIGRATION_4_5.migrate(db)
             SessionDatabase.MIGRATION_5_6.migrate(db)
+            SessionDatabase.MIGRATION_6_7.migrate(db)
+
+            db.query("SELECT id, name, url, login_domains FROM web_apps WHERE id = 1").use { c ->
+                assertEquals(true, c.moveToFirst())
+                assertEquals(1L, c.getLong(0))
+                assertEquals("Muse", c.getString(1))
+                assertEquals("https://muse.ai", c.getString(2))
+                assertEquals("", c.getString(3))
+            }
+            db.execSQL("UPDATE web_apps SET login_domains = 'accounts.google.com' WHERE id = 1")
+            db.query("SELECT login_domains FROM web_apps WHERE id = 1").use { c ->
+                assertEquals(true, c.moveToFirst())
+                assertEquals("accounts.google.com", c.getString(0))
+            }
 
             db.query(
                 "SELECT id, display_name, profile_name, usage_percent, usage_last_checked_at, usage_reminder_scheduled, desktop_mode, usage_last_check_failed, sort_order, login_status " +

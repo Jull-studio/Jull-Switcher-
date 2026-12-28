@@ -90,11 +90,12 @@ private val LabelPresetResIds = listOf(
 fun AppEditDialog(
     existing: WebAppEntity?,
     onDismiss: () -> Unit,
-    onSave: (name: String, normalizedUrl: String) -> Unit,
+    onSave: (name: String, normalizedUrl: String, loginDomains: String) -> Unit,
     isSubmitting: Boolean = false,
 ) {
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var url by remember(existing) { mutableStateOf(existing?.url.orEmpty()) }
+    var loginDomains by remember(existing) { mutableStateOf(existing?.loginDomains.orEmpty()) }
     var nameError by remember { mutableStateOf<Int?>(null) }
     var urlError by remember { mutableStateOf<Int?>(null) }
 
@@ -115,7 +116,10 @@ fun AppEditDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -153,6 +157,22 @@ fun AppEditDialog(
                         .fillMaxWidth()
                         .testTag("app_url_input"),
                 )
+
+                OutlinedTextField(
+                    value = loginDomains,
+                    onValueChange = { loginDomains = it },
+                    label = { Text(stringResource(R.string.dialog_app_login_domains_label)) },
+                    placeholder = { Text(stringResource(R.string.dialog_app_login_domains_placeholder)) },
+                    supportingText = { Text(stringResource(R.string.dialog_app_login_domains_helper)) },
+                    minLines = 1,
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app_login_domains_input"),
+                )
             }
         },
         dismissButton = {
@@ -183,7 +203,7 @@ fun AppEditDialog(
                         valid = false
                     }
                     if (valid && normalizedUrl != null) {
-                        onSave(trimmedName, normalizedUrl)
+                        onSave(trimmedName, normalizedUrl, loginDomains.trim())
                     }
                 },
                 colors = ButtonDefaults.buttonColors(

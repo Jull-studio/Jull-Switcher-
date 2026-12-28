@@ -15,6 +15,7 @@ data class BackupAppRecord(
     val name: String,
     val url: String,
     val accounts: List<BackupAccountRecord>,
+    val loginDomains: String = "",
 )
 
 data class BackupDocument(
@@ -74,6 +75,9 @@ object AccountBackupManager {
             val appObj = JSONObject().apply {
                 put("name", group.app.name)
                 put("url", group.app.url)
+                if (group.app.loginDomains.isNotBlank()) {
+                    put("loginDomains", group.app.loginDomains)
+                }
                 put("accounts", accountsArray)
             }
             appsArray.put(appObj)
@@ -126,11 +130,17 @@ object AccountBackupManager {
                     totalAccounts++
                 }
 
+                val loginDomains = com.example.security.SessionCookieDomainPolicy
+                    .formatRegisteredLoginDomains(
+                        com.example.security.SessionCookieDomainPolicy
+                            .parseRegisteredLoginDomains(appObj.optString("loginDomains")),
+                    )
                 parsedApps.add(
                     BackupAppRecord(
                         name = name,
                         url = normalizedUrl,
                         accounts = parsedAccounts,
+                        loginDomains = loginDomains,
                     ),
                 )
             }

@@ -20,6 +20,7 @@ data class WebAppEntity(
     val url: String,
     @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "login_domains") val loginDomains: String = "",
 )
 
 @Entity(

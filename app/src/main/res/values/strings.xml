@@ -59,6 +59,9 @@
     <string name="dialog_app_name_placeholder">Contoh: Muse, Claude</string>
     <string name="dialog_app_url_label">URL beranda (HTTPS)</string>
     <string name="dialog_app_url_placeholder">https://muse.ai</string>
+    <string name="dialog_app_login_domains_label">Domain login tambahan (opsional)</string>
+    <string name="dialog_app_login_domains_placeholder">Contoh: accounts.google.com, auth0.com</string>
+    <string name="dialog_app_login_domains_helper">Pisahkan dengan koma. Hanya domain aplikasi ini dan domain yang didaftarkan di sini yang ikut backup sesi.</string>
     <string name="error_app_name_empty">Nama aplikasi wajib diisi.</string>
     <string name="error_app_url_invalid">Masukkan URL HTTPS yang valid (contoh: https://muse.ai).</string>
 
@@ -379,8 +382,8 @@
     <string name="encrypted_backup_auth_required">Aktifkan PIN, pola, atau biometrik perangkat terlebih dahulu untuk memakai backup sesi terenkripsi.</string>
     <string name="encrypted_backup_dialog_export_title">Ekspor Sesi Terenkripsi</string>
     <string name="encrypted_backup_dialog_import_title">Impor Sesi Terenkripsi</string>
-    <string name="encrypted_backup_dialog_export_note">Cookie hanya diambil dari domain aplikasi dan domain login (HTTPS), lalu dienkripsi AES-256-GCM + PBKDF2. Kata sandi tidak pernah disimpan.</string>
-    <string name="encrypted_backup_dialog_import_note">Sesi akan diimpor ke profil baru yang terpisah. Domain cookie divalidasi ulang dan file rusak ditolak. Kata sandi tidak pernah disimpan.</string>
+    <string name="encrypted_backup_dialog_export_note">Cookie hanya diambil dari domain aplikasi ini dan domain login yang didaftarkan untuknya (HTTPS), lalu dienkripsi AES-256-GCM + PBKDF2. Kata sandi tidak pernah disimpan.</string>
+    <string name="encrypted_backup_dialog_import_note">Sesi akan diimpor ke profil baru yang terpisah. Akun tanpa cookie valid akan dilewati, dan data baru dibersihkan jika impor gagal atau dibatalkan. Kata sandi tidak pernah disimpan.</string>
     <string name="encrypted_backup_passphrase_label">Kata sandi (min. 12 karakter)</string>
     <string name="encrypted_backup_passphrase_confirm_label">Ulangi kata sandi</string>
     <string name="encrypted_backup_error_short">Kata sandi minimal 12 karakter.</string>
@@ -390,8 +393,15 @@
     <string name="encrypted_backup_continue">Lanjutkan</string>
     <string name="encrypted_backup_processing">Memproses backup terenkripsi…</string>
     <string name="msg_encrypted_backup_exported">Backup sesi terenkripsi disimpan (%1$d akun, %2$d domain cookie).</string>
+    <string name="msg_encrypted_backup_exported_no_attrs">Backup disimpan (%1$d akun, %2$d domain), tetapi WebView belum mendukung atribut cookie penuh — login mungkin perlu diulang saat dipulihkan.</string>
     <string name="msg_encrypted_backup_export_failed">Gagal menyimpan file backup sesi terenkripsi.</string>
     <string name="msg_encrypted_backup_imported">Sesi terenkripsi dipulihkan ke profil baru (%1$d akun, %2$d cookie).</string>
+    <string name="msg_encrypted_backup_imported_skipped">Dipulihkan: %1$d akun (%2$d cookie). Dilewati tanpa cookie valid: %3$s.</string>
+    <string name="msg_encrypted_backup_imported_no_attrs_note">Atribut cookie penuh tidak tersedia di backup ini; login mungkin perlu diulang.</string>
+    <string name="msg_encrypted_backup_import_all_skipped">Tidak ada akun yang diimpor. Semua akun dilewati karena tanpa cookie valid: %1$s.</string>
+    <string name="msg_encrypted_backup_import_empty">Backup tidak berisi akun dengan cookie valid.</string>
+    <string name="msg_encrypted_backup_import_rolled_back">Impor gagal atau dibatalkan; app, akun, dan profil baru telah dihapus kembali. Data lama aman.</string>
+    <string name="msg_encrypted_backup_cancelled_locked">Proses dibatalkan karena aplikasi terkunci. Buka kunci lalu ulangi.</string>
     <string name="msg_encrypted_backup_wrong_pass">Kata sandi salah atau file backup sudah rusak/diubah.</string>
     <string name="msg_encrypted_backup_invalid">Format file backup sesi terenkripsi tidak valid.</string>
     <string name="msg_encrypted_backup_too_large">Ukuran file backup terenkripsi terlalu besar (maks. 4 MB).</string>
@@ -448,4 +458,5 @@
     <string name="dual_mode_disabled_limit_one">Mode ganda (nonaktif: batas 1)</string>
     <string name="msg_session_limit_lowered">Batas sesi aktif menjadi %1$d. %2$d akun paling lama tidak dipakai dihibernasi.</string>
     <string name="msg_dual_mode_disabled_by_limit">Mode ganda dinonaktifkan karena batas sesi aktif = 1.</string>
+    <string name="msg_trim_memory_hibernated">Memori menipis: %1$d sesi paling lama dihibernasi (akun tampil tetap aktif).</string>
 </resources>
