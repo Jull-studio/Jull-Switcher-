@@ -99,6 +99,59 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check tag uniqueness and previous release version
+        id: prev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          TAG="v1.0.${RUN_NUMBER}"
+
+          # Never overwrite or delete an existing release or tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release '$TAG' already exists. Refusing to overwrite or delete old release."
+            exit 1
+          fi
+          if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag '$TAG' already exists. Refusing to overwrite or reuse an existing tag."
+            exit 1
+          fi
+
+          # Collect all published (non-draft) releases to find:
+          #  - highest numeric N in v1.0.<N> (for strict versionCode monotonicity)
+          #  - most recent published release (for signing certificate comparison)
+          RELEASES_JSON="$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" --jq '[.[][] | select(.draft == false) | {tag: .tag_name, published_at: (.published_at // .created_at // "")}]')"
+
+          PREV_V1_INFO="$(printf '%s\n' "$RELEASES_JSON" | jq -r '
+            [.[] | select(.tag | test("^v1\\.0\\.[0-9]+$")) | . + {num: (.tag | capture("^v1\\.0\\.(?<n>[0-9]+)$").n | tonumber)}]
+            | sort_by(.num)
+            | last
+            | if . == null then "" else "\(.tag)|\(.num)" end
+          ')"
+
+          PREV_TAG=""
+          PREV_NUM=""
+          if [ -n "$PREV_V1_INFO" ]; then
+            PREV_TAG="${PREV_V1_INFO%%|*}"
+            PREV_NUM="${PREV_V1_INFO##*|}"
+            if [ "$RUN_NUMBER" -le "$PREV_NUM" ]; then
+              echo "::error::versionCode ($RUN_NUMBER) must be strictly greater than previous release $PREV_TAG (versionCode $PREV_NUM)."
+              exit 1
+            fi
+          else
+            PREV_TAG="$(printf '%s\n' "$RELEASES_JSON" | jq -r 'sort_by(.published_at) | last | .tag // ""')"
+          fi
+
+          echo "New tag: $TAG (versionCode=$RUN_NUMBER, versionName=1.0.$RUN_NUMBER)"
+          echo "Previous release for comparison: ${PREV_TAG:-<none>}"
+          {
+            echo "tag=$TAG"
+            echo "prev_tag=$PREV_TAG"
+            echo "prev_num=$PREV_NUM"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
@@ -115,49 +168,216 @@ jobs:
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$RUNNER_TEMP/release-upload.jks"
           chmod 600 "$RUNNER_TEMP/release-upload.jks"
+          if [ ! -s "$RUNNER_TEMP/release-upload.jks" ]; then
+            echo "::error::Decoded release keystore is empty."
+            exit 1
+          fi
 
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release-upload.jks
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          set -euo pipefail
           ./gradlew :app:assembleRelease \
-            -PappVersionCode=${{ github.run_number }} \
-            -PappVersionName=1.0.${{ github.run_number }} \
+            -PappVersionCode="${RUN_NUMBER}" \
+            -PappVersionName="1.0.${RUN_NUMBER}" \
             --stacktrace
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release-upload.jks"
 
-      - name: Prepare release APK asset
+      - name: Prepare release APK, checksum, and verify signing certificate
         id: apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          TAG: ${{ steps.prev.outputs.tag }}
+          PREV_TAG: ${{ steps.prev.outputs.prev_tag }}
+          EXPECTED_APP_ID: com.aistudio.sessionswitcher.qkzpmw
         run: |
+          set -euo pipefail
           mkdir -p release-assets
+
           SRC_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*unsigned*' | head -n 1)"
           if [ -z "$SRC_APK" ]; then
             echo "::error::No signed release APK found."
             exit 1
           fi
-          DEST_APK="release-assets/Jull-Switcher-v1.0.${{ github.run_number }}.apk"
-          cp "$SRC_APK" "$DEST_APK"
-          echo "apk_path=$DEST_APK" >> "$GITHUB_OUTPUT"
 
-      - name: Create or update GitHub Release
+          APK_NAME="SessionSwitcher-v1.0.${RUN_NUMBER}.apk"
+          SHA_NAME="${APK_NAME}.sha256"
+          DEST_APK="release-assets/${APK_NAME}"
+          DEST_SHA="release-assets/${SHA_NAME}"
+
+          cp "$SRC_APK" "$DEST_APK"
+          (cd release-assets && sha256sum "$APK_NAME" > "$SHA_NAME")
+          APK_FILE_SHA256="$(awk '{print $1}' "$DEST_SHA")"
+          echo "APK file SHA-256 ($APK_NAME): $APK_FILE_SHA256"
+
+          # Locate latest apksigner (and aapt2) from Android SDK build-tools.
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under '${SDK_ROOT}/build-tools'."
+            exit 1
+          fi
+          BUILD_TOOLS_DIR="$(dirname "$APKSIGNER")"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+
+          # Verify applicationId, versionCode, and versionName of the built APK.
+          if [ -x "$AAPT2" ]; then
+            BADGING="$("$AAPT2" dump badging "$DEST_APK" | head -n 1)"
+            echo "Built APK metadata: $BADGING"
+            ACTUAL_APP_ID="$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            ACTUAL_VCODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            ACTUAL_VNAME="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+
+            if [ "$ACTUAL_APP_ID" != "$EXPECTED_APP_ID" ]; then
+              echo "::error::applicationId mismatch! Expected '$EXPECTED_APP_ID', got '$ACTUAL_APP_ID'."
+              exit 1
+            fi
+            if [ "$ACTUAL_VCODE" != "$RUN_NUMBER" ]; then
+              echo "::error::versionCode mismatch! Expected '$RUN_NUMBER', got '$ACTUAL_VCODE'."
+              exit 1
+            fi
+            if [ "$ACTUAL_VNAME" != "1.0.${RUN_NUMBER}" ]; then
+              echo "::error::versionName mismatch! Expected '1.0.${RUN_NUMBER}', got '$ACTUAL_VNAME'."
+              exit 1
+            fi
+          fi
+
+          # Verify new APK signature and print certificate SHA-256.
+          NEW_CERTS="$("$APKSIGNER" verify --print-certs "$DEST_APK")"
+          echo "=== New APK signing certificate ($TAG) ==="
+          echo "$NEW_CERTS"
+          NEW_CERT_SHA256="$(printf '%s\n' "$NEW_CERTS" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' | head -n 1 | tr -d '[:space:]')"
+          if [ -z "$NEW_CERT_SHA256" ]; then
+            echo "::error::Failed to extract Signer #1 certificate SHA-256 digest from $DEST_APK."
+            exit 1
+          fi
+          echo "New cert SHA-256: $NEW_CERT_SHA256"
+
+          # Compare signing certificate (and versionCode if available) against previous release.
+          OLD_CERT_SHA256=""
+          if [ -n "$PREV_TAG" ]; then
+            PREV_DIR="$RUNNER_TEMP/prev-release"
+            rm -rf "$PREV_DIR"
+            mkdir -p "$PREV_DIR"
+            gh release download "$PREV_TAG" --pattern '*.apk' --dir "$PREV_DIR"
+            OLD_APK="$(find "$PREV_DIR" -maxdepth 2 -type f -name '*.apk' ! -name '*unsigned*' | head -n 1 || true)"
+            if [ -z "$OLD_APK" ]; then
+              echo "::error::Previous release '$PREV_TAG' has no APK asset to compare signing certificate against."
+              exit 1
+            fi
+
+            if [ -x "$AAPT2" ]; then
+              OLD_BADGING="$("$AAPT2" dump badging "$OLD_APK" | head -n 1)"
+              echo "Previous APK metadata ($PREV_TAG): $OLD_BADGING"
+              OLD_VCODE="$(printf '%s\n' "$OLD_BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+              if [ -n "$OLD_VCODE" ] && [ "$RUN_NUMBER" -le "$OLD_VCODE" ]; then
+                echo "::error::New versionCode ($RUN_NUMBER) must be strictly greater than previous APK ($PREV_TAG) versionCode ($OLD_VCODE)."
+                exit 1
+              fi
+            fi
+
+            OLD_CERTS="$("$APKSIGNER" verify --print-certs "$OLD_APK")"
+            echo "=== Previous APK signing certificate ($PREV_TAG) ==="
+            echo "$OLD_CERTS"
+            OLD_CERT_SHA256="$(printf '%s\n' "$OLD_CERTS" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' | head -n 1 | tr -d '[:space:]')"
+            if [ -z "$OLD_CERT_SHA256" ]; then
+              echo "::error::Failed to extract Signer #1 certificate SHA-256 digest from previous release APK ($PREV_TAG)."
+              exit 1
+            fi
+            echo "Previous cert SHA-256: $OLD_CERT_SHA256"
+
+            if [ "$OLD_CERT_SHA256" != "$NEW_CERT_SHA256" ]; then
+              {
+                echo "## Release Signing Certificate MISMATCH"
+                echo "- **Previous ($PREV_TAG):** \`$OLD_CERT_SHA256\`"
+                echo "- **New ($TAG):** \`$NEW_CERT_SHA256\`"
+                echo "- Release **aborted** so existing installs are not broken."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Signing certificate SHA-256 mismatch! Previous ($PREV_TAG): $OLD_CERT_SHA256 | New ($TAG): $NEW_CERT_SHA256"
+              exit 1
+            fi
+            echo "OK: Signing certificate SHA-256 matches previous release ($PREV_TAG)."
+          else
+            echo "::notice::Belum ada rilis sebelumnya untuk perbandingan sertifikat."
+          fi
+
+          {
+            echo "## Release Verification Summary ($TAG)"
+            echo "- **applicationId:** \`$EXPECTED_APP_ID\`"
+            echo "- **versionName / versionCode:** \`1.0.${RUN_NUMBER}\` / \`${RUN_NUMBER}\`"
+            echo "- **APK:** \`$APK_NAME\`"
+            echo "- **APK SHA-256:** \`$APK_FILE_SHA256\`"
+            echo "- **Cert SHA-256 (new):** \`$NEW_CERT_SHA256\`"
+            if [ -n "$PREV_TAG" ]; then
+              echo "- **Cert SHA-256 (prev: $PREV_TAG):** \`$OLD_CERT_SHA256\` (COCOK)"
+            else
+              echo "- **Cert SHA-256 (prev):** Belum ada rilis sebelumnya"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo "apk_path=$DEST_APK"
+            echo "sha_path=$DEST_SHA"
+            echo "apk_name=$APK_NAME"
+            echo "apk_file_sha256=$APK_FILE_SHA256"
+            echo "new_cert_sha256=$NEW_CERT_SHA256"
+            echo "old_cert_sha256=$OLD_CERT_SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Clean up previous release temporary files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/prev-release"
+
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          TAG: ${{ steps.prev.outputs.tag }}
+          PREV_TAG: ${{ steps.prev.outputs.prev_tag }}
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          SHA_PATH: ${{ steps.apk.outputs.sha_path }}
+          APK_NAME: ${{ steps.apk.outputs.apk_name }}
+          APK_FILE_SHA256: ${{ steps.apk.outputs.apk_file_sha256 }}
+          NEW_CERT_SHA256: ${{ steps.apk.outputs.new_cert_sha256 }}
+          OLD_CERT_SHA256: ${{ steps.apk.outputs.old_cert_sha256 }}
+          TARGET_SHA: ${{ github.sha }}
+          EXPECTED_APP_ID: com.aistudio.sessionswitcher.qkzpmw
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-          APK_PATH="${{ steps.apk.outputs.apk_path }}"
+          set -euo pipefail
+          # Extra safety: never overwrite or delete an existing release.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --clobber
-          else
-            gh release create "$TAG" "$APK_PATH" \
-              --target "$GITHUB_SHA" \
-              --title "Jull Switcher v1.0.${{ github.run_number }}" \
-              --generate-notes
+            echo "::error::Release '$TAG' already exists. Refusing to overwrite or delete old release."
+            exit 1
           fi
+
+          PREV_CERT_LABEL="${OLD_CERT_SHA256:-none}"
+          PREV_TAG_LABEL="${PREV_TAG:-none}"
+          NOTES="$(cat <<EOF
+          - **Versi:** \`1.0.${RUN_NUMBER}\` (\`versionCode\` \`${RUN_NUMBER}\`)
+          - **applicationId:** \`${EXPECTED_APP_ID}\`
+          - **APK:** \`${APK_NAME}\`
+          - **APK SHA-256:** \`${APK_FILE_SHA256}\`
+          - **Sertifikat SHA-256 (baru):** \`${NEW_CERT_SHA256}\`
+          - **Sertifikat SHA-256 (sebelumnya: ${PREV_TAG_LABEL}):** \`${PREV_CERT_LABEL}\`
+          EOF
+          )"
+
+          gh release create "$TAG" "$APK_PATH" "$SHA_PATH" \
+            --target "$TARGET_SHA" \
+            --title "Session Switcher ${TAG}" \
+            --notes "$NOTES" \
+            --generate-notes
+
