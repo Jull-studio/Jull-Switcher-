@@ -200,7 +200,7 @@ jobs:
             exit 1
           fi
 
-          RELEASES_JSON="$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" --jq '[.[][] | select(.draft == false) | {tag: .tag_name, published_at: (.published_at // .created_at // "")}]')"
+          RELEASES_JSON="$(gh api --paginate --slurp "repos/${GH_REPO}/releases?per_page=100" | jq '[.[][] | select(.draft == false) | {tag: .tag_name, published_at: (.published_at // .created_at // "")}]')"
 
           PREV_V1_INFO="$(printf '%s\n' "$RELEASES_JSON" | jq -r '
             [.[] | select(.tag | test("^v1\\.0\\.[0-9]+$")) | . + {num: (.tag | capture("^v1\\.0\\.(?<n>[0-9]+)$").n | tonumber)}]
